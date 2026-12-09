@@ -248,12 +248,16 @@ type TrendPoint struct {
 }
 
 // DashboardTrends 组合趋势：汇总各基金每日市值与收益。
+// 某只基金在某一日缺少净值数据时，沿用其上一个有效净值日的市值（前值结转），
+// 当日收益记 0；避免该基金在净值未同步日被整只丢弃导致总市值断崖下跌。
 func (s *Service) DashboardTrends(ctx context.Context, days int) ([]TrendPoint, error) {
 	var funds []model.Fund
 	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
 		return nil, err
 	}
-	byDate := map[string]*TrendPoint{}
+	// 先取各基金序列，并汇总出组合日期轴（各基金净值日期的并集）
+	seriesByFund := make([][]DailyIncomePoint, 0, len(funds))
+	dateSet := map[string]struct{}{}
 	for _, f := range funds {
 		series, err := s.fundDailySeries(ctx, f)
 		if err != nil {
@@ -262,25 +266,47 @@ func (s *Service) DashboardTrends(ctx context.Context, days int) ([]TrendPoint, 
 		if len(series) == 0 {
 			continue
 		}
+		seriesByFund = append(seriesByFund, series)
 		for _, pt := range series {
-			agg := byDate[pt.Date]
-			if agg == nil {
-				agg = &TrendPoint{Date: pt.Date}
-				byDate[pt.Date] = agg
-			}
-			v := mustDec(agg.TotalValue).Add(pt.Value)
-			i := mustDec(agg.Income).Add(pt.Income)
-			c := mustDec(agg.CumIncome).Add(pt.CumIncome)
-			agg.TotalValue = v.String()
-			agg.Income = i.String()
-			agg.CumIncome = c.String()
+			dateSet[pt.Date] = struct{}{}
 		}
 	}
-	out := make([]TrendPoint, 0, len(byDate))
-	for _, p := range byDate {
-		out = append(out, *p)
+	dates := make([]string, 0, len(dateSet))
+	for d := range dateSet {
+		dates = append(dates, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	sort.Strings(dates)
+
+	// 每只基金在日期轴上的游标，以及其最近一个有效数据点
+	cursor := make([]int, len(seriesByFund))
+	lastPt := make([]DailyIncomePoint, len(seriesByFund))
+	hasLast := make([]bool, len(seriesByFund))
+
+	out := make([]TrendPoint, 0, len(dates))
+	for _, d := range dates {
+		value := decimal.Zero
+		income := decimal.Zero
+		cum := decimal.Zero
+		for i, series := range seriesByFund {
+			for cursor[i] < len(series) && series[cursor[i]].Date <= d {
+				lastPt[i] = series[cursor[i]]
+				hasLast[i] = true
+				cursor[i]++
+			}
+			if !hasLast[i] {
+				continue // 该基金当日尚无持仓数据
+			}
+			value = value.Add(lastPt[i].Value)
+			cum = cum.Add(lastPt[i].CumIncome)
+			if lastPt[i].Date == d {
+				income = income.Add(lastPt[i].Income) // 仅当日确有净值时计当日收益
+			}
+		}
+		out = append(out, TrendPoint{
+			Date: d, TotalValue: value.String(),
+			Income: income.String(), CumIncome: cum.String(),
+		})
+	}
 	if days > 0 && len(out) > days {
 		out = out[len(out)-days:]
 	}
