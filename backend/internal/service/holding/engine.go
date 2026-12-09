@@ -230,7 +230,7 @@ func MoneyIncomeSeries(events []Event, incomes []NavSnapshot) []DailyIncomePoint
 		}
 		out = append(out, DailyIncomePoint{
 			Date: n.Date, Shares: shares,
-			Nav: decimal.NewFromInt(1), Value: shares,
+			Nav: decimal.NewFromInt(1), Value: shares.Add(cum),
 			Income: income, CumIncome: realized.Add(cum),
 		})
 	}

@@ -90,6 +90,8 @@ func (s *Service) holdingItem(ctx context.Context, f model.Fund) (HoldingItem, e
 		moneyIncome = mi
 		sum.HoldingIncome = moneyIncome
 		sum.TotalIncome = p.RealizedIncome.Add(moneyIncome).Add(p.DividendIncome)
+		// 货币基金净值恒为 1，未结转的万份收益应计入市值，否则市值与收益口径不一致
+		sum.MarketValue = sum.MarketValue.Add(moneyIncome)
 		if !p.CostAmount.IsZero() {
 			rate := moneyIncome.Div(p.CostAmount).Mul(decimal.NewFromInt(100))
 			sum.HoldingReturnRate = &rate
@@ -174,6 +176,8 @@ func (s *Service) DashboardSummary(ctx context.Context) (DashboardSummary, error
 			}
 			sum.HoldingIncome = mi
 			sum.TotalIncome = p.RealizedIncome.Add(mi).Add(p.DividendIncome)
+			// 货币基金净值恒为 1，未结转的万份收益应计入市值，否则总市值与累计收益不自洽
+			sum.MarketValue = sum.MarketValue.Add(mi)
 		}
 		if nav == nil {
 			if p.Shares.IsPositive() {
