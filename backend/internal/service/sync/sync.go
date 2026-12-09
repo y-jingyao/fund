@@ -1,0 +1,453 @@
+// Package sync 数据同步服务：净值同步（幂等）、基金资料更新、
+// 分红同步、交易日历同步、净值缺失检查、数据库备份。
+package sync
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"fundapp/internal/config"
+	funddb "fundapp/internal/db"
+	"fundapp/internal/datasource/eastmoney"
+	"fundapp/internal/model"
+	"fundapp/internal/service/holding"
+	"fundapp/internal/service/tradecal"
+	"fundapp/internal/service/transaction"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+type Service struct {
+	db     *gorm.DB
+	em     *eastmoney.Client
+	hold   *holding.Service
+	txsvc  *transaction.Service
+	cal    *tradecal.Calendar
+	cfg    config.Config
+	loc    *time.Location
+}
+
+func New(db *gorm.DB, em *eastmoney.Client, hold *holding.Service, txsvc *transaction.Service,
+	cal *tradecal.Calendar, cfg config.Config, loc *time.Location) *Service {
+	return &Service{db: db, em: em, hold: hold, txsvc: txsvc, cal: cal, cfg: cfg, loc: loc}
+}
+
+func today(loc *time.Location) string {
+	return time.Now().In(loc).Format("2006-01-02")
+}
+
+// SyncCalendar 同步交易日历并记录状态。
+func (s *Service) SyncCalendar(ctx context.Context) error {
+	n, err := s.cal.Sync(ctx)
+	s.setStatus(ctx, "sync:calendar:last", err, fmt.Sprintf("交易日历同步完成：%d 个交易日", n))
+	return err
+}
+
+// SyncFundNav 同步单只基金净值（增量，幂等，主备数据源冗余）。
+// 只存储有需要的区间：自最早初始持仓/最早交易日起；无持仓无交易时只存最新净值。
+func (s *Service) SyncFundNav(ctx context.Context, fundID uint) error {
+	var fund model.Fund
+	if err := s.db.WithContext(ctx).First(&fund, fundID).Error; err != nil {
+		return err
+	}
+	earliest, err := s.earliestNeededDate(ctx, fundID)
+	if err != nil {
+		return err
+	}
+	if earliest == "" {
+		// 无持仓无交易：只保留近期净值用于展示，不下载完整历史（§5.3 按需获取）
+		earliest = shiftDateStr(today(s.loc), -30)
+	}
+
+	// 货币基金：同步万份收益/七日年化（unit_nav 恒为 1）
+	if fund.IsMoneyFund() {
+		return s.syncMoneyFundNav(ctx, fund, earliest)
+	}
+
+	navPoints, err := s.em.FetchNavHistory(ctx, fund.FundCode, earliest)
+	if err != nil {
+		s.setStatus(ctx, navKey(fundID), err, "")
+		return err
+	}
+
+	count := 0
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, np := range navPoints {
+			nav := model.FundNav{
+				FundID:         fundID,
+				NavDate:        np.Date,
+				UnitNav:        np.UnitNav.String(),
+				AccumulatedNav: np.AccNav.String(),
+				DailyGrowth:    np.DailyGrowth.String(),
+				NavType:        model.NavTypeOfficial,
+			}
+			// 幂等 upsert（唯一约束 fund_id+nav_date+nav_type）
+			var existing model.FundNav
+			err := tx.Where("fund_id = ? AND nav_date = ? AND nav_type = ?", fundID, np.Date, model.NavTypeOfficial).
+				First(&existing).Error
+			if err == nil {
+				if existing.UnitNav != nav.UnitNav || existing.AccumulatedNav != nav.AccumulatedNav ||
+					existing.DailyGrowth != nav.DailyGrowth {
+					nav.ID = existing.ID
+					if err := tx.Save(&nav).Error; err != nil {
+						return err
+					}
+					count++
+				}
+				continue
+			}
+			if err := tx.Create(&nav).Error; err != nil {
+				return err
+			}
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		s.setStatus(ctx, navKey(fundID), err, "")
+		return err
+	}
+
+	// 补齐 pending 交易的 T 日净值
+	_, _ = s.txsvc.FillMissingNav(ctx, fundID)
+	// 到达预计确认日的交易自动确认
+	_, _ = s.txsvc.AutoConfirm(ctx, today(s.loc))
+	s.setStatus(ctx, navKey(fundID), nil, fmt.Sprintf("净值同步完成：更新 %d 条", count))
+	return nil
+}
+
+func navKey(fundID uint) string { return fmt.Sprintf("sync:nav:%d", fundID) }
+
+// syncMoneyFundNav 货币基金专用同步：万份收益（daily_growth）与七日年化（accumulated_nav）。
+func (s *Service) syncMoneyFundNav(ctx context.Context, fund model.Fund, earliest string) error {
+	pz, err := s.em.FetchPingZhongData(ctx, fund.FundCode)
+	if err != nil {
+		s.setStatus(ctx, navKey(fund.ID), err, "")
+		return err
+	}
+	sevenDays := map[string]decimal.Decimal{}
+	for _, p := range pz.SevenDaysIncome {
+		sevenDays[p.Date] = p.DailyGrowth
+	}
+	count := 0
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, np := range pz.MillionIncome {
+			if np.Date < earliest {
+				continue
+			}
+			nav := model.FundNav{
+				FundID:         fund.ID,
+				NavDate:        np.Date,
+				UnitNav:        "1",
+				AccumulatedNav: sevenDays[np.Date].String(),
+				DailyGrowth:    np.DailyGrowth.String(),
+				NavType:        model.NavTypeMoney,
+			}
+			var existing model.FundNav
+			err := tx.Where("fund_id = ? AND nav_date = ? AND nav_type = ?", fund.ID, np.Date, model.NavTypeMoney).
+				First(&existing).Error
+			if err == nil {
+				if existing.DailyGrowth != nav.DailyGrowth || existing.AccumulatedNav != nav.AccumulatedNav {
+					nav.ID = existing.ID
+					if err := tx.Save(&nav).Error; err != nil {
+						return err
+					}
+					count++
+				}
+				continue
+			}
+			if err := tx.Create(&nav).Error; err != nil {
+				return err
+			}
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		s.setStatus(ctx, navKey(fund.ID), err, "")
+		return err
+	}
+	_, _ = s.txsvc.FillMissingNav(ctx, fund.ID)
+	// 到达预计确认日的交易自动确认
+	_, _ = s.txsvc.AutoConfirm(ctx, today(s.loc))
+	s.setStatus(ctx, navKey(fund.ID), nil, fmt.Sprintf("货币基金数据同步完成：更新 %d 条", count))
+	return nil
+}
+
+func shiftDateStr(date string, n int) string {
+	t, err := time.ParseInLocation("2006-01-02", date, time.UTC)
+	if err != nil {
+		return date
+	}
+	return t.AddDate(0, 0, n).Format("2006-01-02")
+}
+
+// earliestNeededDate 计算净值存储起点：初始持仓基准日或最早非撤销交易日。
+func (s *Service) earliestNeededDate(ctx context.Context, fundID uint) (string, error) {
+	earliest := ""
+	var ob model.OpeningBalance
+	if err := s.db.WithContext(ctx).Where("fund_id = ?", fundID).
+		Order("snapshot_date").First(&ob).Error; err == nil {
+		earliest = ob.SnapshotDate
+	}
+	var tx model.Transaction
+	err := s.db.WithContext(ctx).
+		Where("fund_id = ? AND deleted_at IS NULL AND status != ?", fundID, model.TxStatusCancelled).
+		Order("trade_date").First(&tx).Error
+	if err == nil {
+		if earliest == "" || tx.TradeDate < earliest {
+			earliest = tx.TradeDate
+		}
+	}
+	return earliest, nil
+}
+
+// SyncAllNavs 同步全部需要更新的基金净值。单只失败不影响其他基金。
+func (s *Service) SyncAllNavs(ctx context.Context) {
+	funds, err := s.fundsNeedingSync(ctx)
+	if err != nil {
+		s.setStatus(ctx, model.SyncKeyGlobalError, err, "")
+		return
+	}
+	for _, f := range funds {
+		_ = s.SyncFundNav(ctx, f.ID) // 错误已记录到单只基金状态
+	}
+	// 自动确认到期的 processing 交易
+	_, _ = s.txsvc.AutoConfirm(ctx, today(s.loc))
+	s.setStatus(ctx, model.SyncKeyGlobalLast, nil, fmt.Sprintf("全部基金净值同步完成：共 %d 只", len(funds)))
+}
+
+// fundsNeedingSync 筛选需要同步的基金：有持仓或有待确认交易 => 每日；其余 => 每周日（降低频率）。
+func (s *Service) fundsNeedingSync(ctx context.Context) ([]model.Fund, error) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Where("status = ?", model.FundStatusActive).Find(&funds).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.Fund, 0, len(funds))
+	for _, f := range funds {
+		p, err := s.hold.Position(ctx, f.ID)
+		if err != nil {
+			continue
+		}
+		hasPending := false
+		var cnt int64
+		s.db.WithContext(ctx).Model(&model.Transaction{}).
+			Where("fund_id = ? AND deleted_at IS NULL AND status IN ?", f.ID,
+				[]string{model.TxStatusPending, model.TxStatusProcessing}).Count(&cnt)
+		hasPending = cnt > 0
+		if p.Shares.IsPositive() || hasPending {
+			out = append(out, f)
+			continue
+		}
+		// 无持仓无待确认：周日低频同步
+		if time.Now().In(s.loc).Weekday() == time.Sunday {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// SyncDividends 同步单只基金分红记录（幂等）。
+func (s *Service) SyncDividends(ctx context.Context, fundID uint) error {
+	var fund model.Fund
+	if err := s.db.WithContext(ctx).First(&fund, fundID).Error; err != nil {
+		return err
+	}
+	divs, err := s.em.FetchDividends(ctx, fund.FundCode)
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, d := range divs {
+			rec := model.FundDividend{
+				FundID:           fundID,
+				RecordDate:       d.RecordDate,
+				ExDate:           d.ExDate,
+				PaymentDate:      d.PaymentDate,
+				DividendPerShare: d.PerShare.String(),
+				DividendMethod:   model.DividendCash,
+			}
+			var existing model.FundDividend
+			err := tx.Where("fund_id = ? AND record_date = ?", fundID, d.RecordDate).First(&existing).Error
+			if err == nil {
+				if existing.ExDate != rec.ExDate || existing.DividendPerShare != rec.DividendPerShare ||
+					existing.PaymentDate != rec.PaymentDate {
+					rec.ID = existing.ID
+					rec.DividendMethod = existing.DividendMethod
+					if err := tx.Save(&rec).Error; err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if err := tx.Create(&rec).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// SyncAllDividends 同步全部基金分红。单只失败不影响其他基金。
+func (s *Service) SyncAllDividends(ctx context.Context) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
+		return
+	}
+	for _, f := range funds {
+		_ = s.SyncDividends(ctx, f.ID)
+	}
+	s.setStatus(ctx, "sync:dividend:last", nil, fmt.Sprintf("分红同步完成：共 %d 只基金", len(funds)))
+}
+
+// CheckMissingNavs 检查持仓/交易所需净值缺失（仅记录状态，不伪造数据）。
+func (s *Service) CheckMissingNavs(ctx context.Context) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Where("status = ?", model.FundStatusActive).Find(&funds).Error; err != nil {
+		return
+	}
+	var missing []string
+	for _, f := range funds {
+		// 待确认交易的 T 日净值缺失
+		var txs []model.Transaction
+		s.db.WithContext(ctx).Where("fund_id = ? AND deleted_at IS NULL AND status = ?", f.ID, model.TxStatusPending).
+			Find(&txs)
+		for _, tx := range txs {
+			_, ok, _ := s.hold.OfficialNavAt(ctx, f.ID, tx.TradeDate)
+			if !ok {
+				missing = append(missing, fmt.Sprintf("%s(%s) T日 %s 净值缺失", f.FundName, f.FundCode, tx.TradeDate))
+			}
+		}
+	}
+	msg := strings.Join(missing, "；")
+	if msg == "" {
+		msg = "净值完整，无缺失"
+	}
+	s.setStatus(ctx, "sync:missing:last", nil, msg)
+}
+
+// RefreshProfiles 更新全部基金官方资料。单只失败不影响其他基金。
+func (s *Service) RefreshProfiles(ctx context.Context) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
+		return
+	}
+	for i := range funds {
+		f := &funds[i]
+		profile, err := s.em.FetchFundProfile(ctx, f.FundCode)
+		if err != nil || profile == nil {
+			continue
+		}
+		changed := false
+		if profile.Company != "" && profile.Company != f.FundCompany {
+			f.FundCompany = profile.Company
+			changed = true
+		}
+		if profile.EstablishDate != "" && profile.EstablishDate != f.EstablishDate {
+			f.EstablishDate = profile.EstablishDate
+			changed = true
+		}
+		if profile.FundType != "" && profile.FundType != f.FundType {
+			f.FundType = profile.FundType
+			f.SpecialRule = eastmoney.IsSpecialRule(profile.FundType)
+			changed = true
+		}
+		if profile.Benchmark != "" && profile.Benchmark != f.Benchmark {
+			f.Benchmark = profile.Benchmark
+			changed = true
+		}
+		if len(profile.Managers) > 0 {
+			mgr := strings.Join(profile.Managers, "、")
+			if mgr != f.FundManager {
+				f.FundManager = mgr
+				changed = true
+			}
+		}
+		if changed {
+			s.db.WithContext(ctx).Save(f)
+		}
+	}
+	s.setStatus(ctx, "sync:profile:last", nil, fmt.Sprintf("基金资料更新完成：共 %d 只", len(funds)))
+}
+
+// Backup 数据库备份（VACUUM INTO 一致快照），保留最近 N 份。
+func (s *Service) Backup(ctx context.Context) error {
+	dir := filepath.Join(s.cfg.DataDir, "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	dest := filepath.Join(dir, fmt.Sprintf("fund-%s.db", time.Now().In(s.loc).Format("20060102-150405")))
+	_ = os.Remove(dest) // VACUUM INTO 要求目标文件不存在
+	if err := funddb.Backup(s.db, dest); err != nil {
+		return err
+	}
+	// 清理旧备份
+	entries, err := os.ReadDir(dir)
+	if err == nil && len(entries) > s.cfg.BackupKeepNum {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		sortStrings(names)
+		for _, name := range names[:len(names)-s.cfg.BackupKeepNum] {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+	return nil
+}
+
+func sortStrings(s []string) {
+	for i := 0; i < len(s); i++ {
+		for j := i + 1; j < len(s); j++ {
+			if s[j] < s[i] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
+}
+
+// 同步状态日志最大长度（防止无限增长占用空间）
+const maxStatusLen = 500
+
+func (s *Service) setStatus(ctx context.Context, key string, err error, detail string) {
+	val := detail
+	if err != nil {
+		val = "失败：" + err.Error()
+	}
+	if len(val) > maxStatusLen {
+		val = val[:maxStatusLen] + "…"
+	}
+	var st model.AppSetting
+	errFind := s.db.WithContext(ctx).Where("setting_key = ?", key).First(&st).Error
+	if errFind == nil {
+		s.db.WithContext(ctx).Model(&st).Update("setting_value", val)
+		return
+	}
+	s.db.WithContext(ctx).Create(&model.AppSetting{SettingKey: key, SettingValue: val})
+}
+
+// Status 返回同步状态汇总（供同步页面展示）。
+func (s *Service) Status(ctx context.Context) ([]SyncStatusItem, error) {
+	var settings []model.AppSetting
+	if err := s.db.WithContext(ctx).Where("setting_key LIKE ?", "sync:%").Find(&settings).Error; err != nil {
+		return nil, err
+	}
+	items := make([]SyncStatusItem, 0, len(settings))
+	for _, st := range settings {
+		items = append(items, SyncStatusItem{
+			Key: st.SettingKey, Value: st.SettingValue, UpdatedAt: st.UpdatedAt,
+		})
+	}
+	return items, nil
+}
+
+type SyncStatusItem struct {
+	Key       string    `json:"key"`
+	Value     string    `json:"value"`
+	UpdatedAt time.Time `json:"updated_at"`
+}

@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"fundapp/internal/config"
+	funddb "fundapp/internal/db"
+	"fundapp/internal/datasource/eastmoney"
+	"fundapp/internal/handler"
+	"fundapp/internal/middleware"
+	"fundapp/internal/scheduler"
+	"fundapp/internal/service/auth"
+	"fundapp/internal/service/fund"
+	"fundapp/internal/service/holding"
+	syncsvc "fundapp/internal/service/sync"
+	"fundapp/internal/service/tradecal"
+	"fundapp/internal/service/transaction"
+
+	"github.com/gin-gonic/gin"
+)
+
+// tradeDayStore 在 tradecal 包中通过 NewGormStore 提供。
+
+func main() {
+	configPath := "config/config.json"
+	if v := os.Getenv("FUN_CONFIG"); v != "" {
+		configPath = v
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	loc, err := time.LoadLocation(cfg.TimeZone)
+	if err != nil {
+		log.Fatalf("invalid timezone %q: %v", cfg.TimeZone, err)
+	}
+
+	gdb, err := funddb.Open(cfg.DBPath())
+	if err != nil {
+		log.Fatalf("open db: %v", err)
+	}
+
+	ctx := context.Background()
+
+	// 认证
+	authSvc := auth.New(gdb, cfg.SessionTTLHours)
+	if err := authSvc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
+		log.Printf("warn: %v", err)
+	}
+
+	// 数据源与核心服务
+	em := eastmoney.New(time.Duration(cfg.HTTPTimeoutSeconds) * time.Second)
+	calStore := tradecal.NewGormStore(gdb)
+	cal := tradecal.NewCalendar(loc, calStore, em)
+	if err := cal.Load(ctx); err != nil {
+		log.Fatalf("load calendar: %v", err)
+	}
+
+	holdSvc := holding.New(gdb)
+	txSvc := transaction.New(gdb, cal, holdSvc)
+	fundSvc := fund.New(gdb, em)
+	syncSvc := syncsvc.New(gdb, em, holdSvc, txSvc, cal, cfg, loc)
+
+	// 启动时自动同步交易日历（保证 T 日判断全自动）
+	go func() {
+		if err := syncSvc.SyncCalendar(ctx); err != nil {
+			log.Printf("calendar sync failed: %v", err)
+		}
+	}()
+
+	// 定时任务
+	sched := scheduler.New(cfg, syncSvc)
+	sched.Start()
+	defer sched.Stop()
+
+	// HTTP 路由
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{
+		SkipPaths: []string{"/api/auth/me"},
+	}))
+
+	authH := handler.NewAuthHandler(authSvc, cfg.SecureCookie, cfg.SessionTTLHours)
+	api := r.Group("/api")
+	{
+		api.POST("/auth/login", authH.Login)
+	}
+	protected := api.Group("")
+	protected.Use(middleware.RequireAuth(authSvc))
+	{
+		protected.POST("/auth/logout", authH.Logout)
+		protected.GET("/auth/me", authH.Me)
+		protected.PUT("/auth/password", authH.ChangePassword)
+
+		fundH := handler.NewFundHandler(fundSvc)
+		protected.GET("/funds", fundH.List)
+		protected.POST("/funds", fundH.Create)
+		protected.GET("/funds/search", fundH.Search)
+		protected.GET("/funds/:id", fundH.Get)
+		protected.PUT("/funds/:id", fundH.Update)
+		protected.DELETE("/funds/:id", fundH.Delete)
+		protected.POST("/funds/:id/archive", fundH.Archive)
+		protected.POST("/funds/:id/restore", fundH.Restore)
+		protected.POST("/funds/:id/refresh", fundH.RefreshProfile)
+
+		navH := handler.NewNavHandler(gdb, holdSvc, syncSvc)
+		protected.GET("/funds/:id/navs", navH.ListNavs)
+		protected.GET("/funds/:id/navs/latest", navH.LatestNav)
+		protected.POST("/funds/:id/navs/sync", navH.SyncNav)
+		protected.GET("/funds/:id/dividends", navH.Dividends)
+		manualNavH := handler.NewManualNavHandler(gdb, holdSvc, txSvc)
+		protected.POST("/funds/:id/navs/manual", manualNavH.Create)
+
+		txH := handler.NewTransactionHandler(txSvc)
+		protected.GET("/transactions", txH.List)
+		protected.POST("/transactions", txH.Create)
+		protected.GET("/transactions/:id", txH.Get)
+		protected.PUT("/transactions/:id", txH.Update)
+		protected.DELETE("/transactions/:id", txH.Delete)
+		protected.POST("/transactions/:id/cancel", txH.Cancel)
+		protected.POST("/transactions/:id/confirm", txH.Confirm)
+
+		holdH := handler.NewHoldingHandler(holdSvc, gdb)
+		protected.GET("/holdings", holdH.List)
+		protected.GET("/holdings/:id", holdH.Get)
+		protected.GET("/opening-balances", holdH.ListOpeningBalances)
+		protected.POST("/opening-balances", holdH.CreateOpeningBalance)
+		protected.PUT("/opening-balances/:id", holdH.UpdateOpeningBalance)
+		protected.DELETE("/opening-balances/:id", holdH.DeleteOpeningBalance)
+		protected.GET("/dashboard/summary", holdH.DashboardSummary)
+		protected.GET("/dashboard/trends", holdH.DashboardTrends)
+		protected.GET("/dashboard/allocation", holdH.DashboardAllocation)
+
+		syncH := handler.NewSyncHandler(syncSvc)
+		protected.GET("/sync/status", syncH.Status)
+		protected.POST("/sync/run", syncH.Run)
+	}
+
+	// 前端静态文件托管（SPA 路由回退到 index.html）
+	if info, err := os.Stat(cfg.WebDist); err == nil && info.IsDir() {
+		r.NoRoute(func(c *gin.Context) {
+			path := filepath.Join(cfg.WebDist, c.Request.URL.Path)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				c.File(path)
+				return
+			}
+			c.File(filepath.Join(cfg.WebDist, "index.html"))
+		})
+		log.Printf("serving web dist from %s", cfg.WebDist)
+	}
+
+	srv := &http.Server{Addr: cfg.Addr, Handler: r}
+	go func() {
+		log.Printf("listening on %s", cfg.Addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("http server: %v", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}

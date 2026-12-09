@@ -1,0 +1,347 @@
+package holding
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"fundapp/internal/model"
+
+	"github.com/shopspring/decimal"
+)
+
+// HoldingItem 持仓列表条目（含基金信息）。
+type HoldingItem struct {
+	FundID           uint    `json:"fund_id"`
+	FundCode         string  `json:"fund_code"`
+	FundName         string  `json:"fund_name"`
+	UserAlias        string  `json:"user_alias"`
+	ShareClass       string  `json:"share_class"`
+	UserCategory     string  `json:"user_category"`
+	IsMoneyFund      bool    `json:"is_money_fund"`
+	Shares           string  `json:"shares"`
+	AvgCost          string  `json:"avg_cost"`
+	CostAmount       string  `json:"cost_amount"`
+	LatestNav        string  `json:"latest_nav"`
+	LatestNavDate    string  `json:"latest_nav_date"`
+	LatestMoneyIncome string `json:"latest_money_income"` // 货币基金：最新万份收益
+	LatestSevenDays  string  `json:"latest_seven_days"`   // 货币基金：最新七日年化%
+	MarketValue      string  `json:"market_value"`
+	HoldingIncome    string  `json:"holding_income"`
+	RealizedIncome   string  `json:"realized_income"`
+	DividendIncome   string  `json:"dividend_income"`
+	TotalIncome      string  `json:"total_income"`
+	HoldingReturnRate *string `json:"holding_return_rate"`
+	DataIncomplete   bool    `json:"data_incomplete"` // 净值缺失，收益数据不完整
+}
+
+// ListHoldings 全部基金持仓汇总（按用户分类可选过滤）。
+func (s *Service) ListHoldings(ctx context.Context, category string) ([]HoldingItem, error) {
+	var funds []model.Fund
+	q := s.db.WithContext(ctx).Order("fund_code")
+	if category != "" {
+		q = q.Where("user_category = ?", category)
+	}
+	if err := q.Find(&funds).Error; err != nil {
+		return nil, err
+	}
+	items := make([]HoldingItem, 0, len(funds))
+	for _, f := range funds {
+		item, err := s.holdingItem(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// HoldingForFund 单只基金持仓。
+func (s *Service) HoldingForFund(ctx context.Context, fundID uint) (*HoldingItem, error) {
+	var f model.Fund
+	if err := s.db.WithContext(ctx).First(&f, fundID).Error; err != nil {
+		return nil, err
+	}
+	item, err := s.holdingItem(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (s *Service) holdingItem(ctx context.Context, f model.Fund) (HoldingItem, error) {
+	p, err := s.Position(ctx, f.ID)
+	if err != nil {
+		return HoldingItem{}, err
+	}
+	nav, err := s.LatestNav(ctx, f.ID)
+	if err != nil {
+		return HoldingItem{}, err
+	}
+	sum := ComputeSummary(p, nav)
+	isMoney := f.IsMoneyFund()
+	moneyIncome := decimal.Zero
+	if isMoney {
+		// 货币基金：持有收益 = 累计万份收益收入
+		mi, err := s.TotalMoneyIncome(ctx, f.ID)
+		if err != nil {
+			return HoldingItem{}, err
+		}
+		moneyIncome = mi
+		sum.HoldingIncome = moneyIncome
+		sum.TotalIncome = p.RealizedIncome.Add(moneyIncome).Add(p.DividendIncome)
+		if !p.CostAmount.IsZero() {
+			rate := moneyIncome.Div(p.CostAmount).Mul(decimal.NewFromInt(100))
+			sum.HoldingReturnRate = &rate
+		}
+	}
+	item := HoldingItem{
+		FundID: f.ID, FundCode: f.FundCode, FundName: f.FundName,
+		UserAlias: f.UserAlias, ShareClass: f.ShareClass, UserCategory: f.UserCategory,
+		IsMoneyFund: isMoney,
+		Shares: p.Shares.String(), AvgCost: p.AvgCost.String(),
+		CostAmount: p.CostAmount.String(),
+		RealizedIncome: p.RealizedIncome.String(),
+		DividendIncome: p.DividendIncome.String(),
+		MarketValue: sum.MarketValue.String(),
+		HoldingIncome: sum.HoldingIncome.String(),
+		TotalIncome: sum.TotalIncome.String(),
+		LatestNav: sum.LatestNav.String(), LatestNavDate: sum.LatestNavDate,
+		DataIncomplete: nav == nil,
+	}
+	if sum.HoldingReturnRate != nil {
+		r := sum.HoldingReturnRate.String()
+		item.HoldingReturnRate = &r
+	}
+	if isMoney {
+		// 最新万份收益与七日年化
+		var latest model.FundNav
+		if err := s.db.WithContext(ctx).
+			Where("fund_id = ? AND nav_type = ?", f.ID, model.NavTypeMoney).
+			Order("nav_date DESC").First(&latest).Error; err == nil {
+			item.LatestMoneyIncome = latest.DailyGrowth
+			item.LatestSevenDays = latest.AccumulatedNav
+		}
+	}
+	return item, nil
+}
+
+// DashboardSummary Dashboard 顶部汇总。
+type DashboardSummary struct {
+	TotalAssets      string  `json:"total_assets"`       // 总市值
+	TotalIncome      string  `json:"total_income"`       // 累计收益（已实现+持有+分红）
+	TodayIncome      string  `json:"today_income"`       // 最新净值日收益（基于正式净值）
+	TotalReturnRate  *string `json:"total_return_rate"`  // 整体收益率（总收益/总成本），成本为 0 时 null
+	InvestedCost     string  `json:"invested_cost"`      // 当前持仓成本总额
+	RealizedIncome   string  `json:"realized_income"`
+	DividendIncome   string  `json:"dividend_income"`
+	LatestNavDate    string  `json:"latest_nav_date"`    // 收益统计截止的净值日期
+	DataIncomplete   bool    `json:"data_incomplete"`
+}
+
+// DashboardSummary 计算组合汇总。
+func (s *Service) DashboardSummary(ctx context.Context) (DashboardSummary, error) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
+		return DashboardSummary{}, err
+	}
+	assets := decimal.Zero
+	income := decimal.Zero
+	cost := decimal.Zero
+	realized := decimal.Zero
+	dividend := decimal.Zero
+	todayIncome := decimal.Zero
+	latestDate := ""
+	incomplete := false
+	for _, f := range funds {
+		p, err := s.Position(ctx, f.ID)
+		if err != nil {
+			return DashboardSummary{}, err
+		}
+		if p.Shares.IsZero() && p.RealizedIncome.IsZero() && p.DividendIncome.IsZero() {
+			continue // 无持仓无收益记录，跳过
+		}
+		nav, err := s.LatestNav(ctx, f.ID)
+		if err != nil {
+			return DashboardSummary{}, err
+		}
+		sum := ComputeSummary(p, nav)
+		if f.IsMoneyFund() {
+			// 货币基金：持有收益 = 累计万份收益收入
+			mi, err := s.TotalMoneyIncome(ctx, f.ID)
+			if err != nil {
+				return DashboardSummary{}, err
+			}
+			sum.HoldingIncome = mi
+			sum.TotalIncome = p.RealizedIncome.Add(mi).Add(p.DividendIncome)
+		}
+		if nav == nil {
+			if p.Shares.IsPositive() {
+				incomplete = true
+			}
+		} else {
+			assets = assets.Add(sum.MarketValue)
+			if nav.Date > latestDate {
+				latestDate = nav.Date
+			}
+			if f.IsMoneyFund() {
+				// 货币基金：最新万份收益日收益
+				series, err := s.MoneyIncomeSeries(ctx, f.ID, shiftDate(nav.Date, -30))
+				if err != nil {
+					return DashboardSummary{}, err
+				}
+				if len(series) > 0 {
+					todayIncome = todayIncome.Add(series[len(series)-1].Income)
+				}
+			} else {
+				// 最新净值日收益：用最近两个净值日计算
+				events, err := s.BuildEvents(ctx, f.ID)
+				if err != nil {
+					return DashboardSummary{}, err
+				}
+				navs, err := s.NavSeries(ctx, f.ID, shiftDate(nav.Date, -30))
+				if err != nil {
+					return DashboardSummary{}, err
+				}
+				if len(navs) >= 2 {
+					series := DailyIncomeSeries(events, navs)
+					if len(series) > 0 {
+						todayIncome = todayIncome.Add(series[len(series)-1].Income)
+					}
+				}
+			}
+		}
+		income = income.Add(sum.TotalIncome)
+		cost = cost.Add(p.CostAmount)
+		realized = realized.Add(p.RealizedIncome)
+		dividend = dividend.Add(p.DividendIncome)
+	}
+	out := DashboardSummary{
+		TotalAssets: assets.String(), TotalIncome: income.String(),
+		TodayIncome: todayIncome.String(), InvestedCost: cost.String(),
+		RealizedIncome: realized.String(), DividendIncome: dividend.String(),
+		LatestNavDate: latestDate, DataIncomplete: incomplete,
+	}
+	if !cost.IsZero() {
+		holdingIncome := assets.Sub(cost)
+		rate := holdingIncome.Div(cost).Mul(decimal.NewFromInt(100))
+		r := rate.String()
+		out.TotalReturnRate = &r
+	}
+	return out, nil
+}
+
+func shiftDate(date string, n int) string {
+	t, err := time.ParseInLocation("2006-01-02", date, time.UTC)
+	if err != nil {
+		return date
+	}
+	return t.AddDate(0, 0, n).Format("2006-01-02")
+}
+
+// TrendPoint 资产/收益趋势数据点。
+type TrendPoint struct {
+	Date     string `json:"date"`
+	TotalValue string `json:"total_value"` // 组合总市值
+	Income   string `json:"income"`      // 当日收益
+	CumIncome string `json:"cum_income"`  // 累计收益（不含分红）
+}
+
+// DashboardTrends 组合趋势：汇总各基金每日市值与收益。
+func (s *Service) DashboardTrends(ctx context.Context, days int) ([]TrendPoint, error) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
+		return nil, err
+	}
+	byDate := map[string]*TrendPoint{}
+	for _, f := range funds {
+		events, err := s.BuildEvents(ctx, f.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(events) == 0 {
+			continue
+		}
+		var series []DailyIncomePoint
+		if f.IsMoneyFund() {
+			series, err = s.MoneyIncomeSeries(ctx, f.ID, "")
+		} else {
+			navs, err2 := s.NavSeries(ctx, f.ID, "")
+			if err2 != nil {
+				return nil, err2
+			}
+			if len(navs) == 0 {
+				continue
+			}
+			series = DailyIncomeSeries(events, navs)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(series) == 0 {
+			continue
+		}
+		for _, pt := range series {
+			agg := byDate[pt.Date]
+			if agg == nil {
+				agg = &TrendPoint{Date: pt.Date}
+				byDate[pt.Date] = agg
+			}
+			v := mustDec(agg.TotalValue).Add(pt.Value)
+			i := mustDec(agg.Income).Add(pt.Income)
+			c := mustDec(agg.CumIncome).Add(pt.CumIncome)
+			agg.TotalValue = v.String()
+			agg.Income = i.String()
+			agg.CumIncome = c.String()
+		}
+	}
+	out := make([]TrendPoint, 0, len(byDate))
+	for _, p := range byDate {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	if days > 0 && len(out) > days {
+		out = out[len(out)-days:]
+	}
+	return out, nil
+}
+
+func mustDec(s string) decimal.Decimal {
+	d, _ := decimal.NewFromString(s)
+	return d
+}
+
+// AllocationItem 基金配置比例（按用户分类汇总）。
+type AllocationItem struct {
+	Category string `json:"category"`
+	Value    string `json:"value"`
+	Percent  string `json:"percent"`
+}
+
+// DashboardAllocation 四类基金资产分布。
+func (s *Service) DashboardAllocation(ctx context.Context) ([]AllocationItem, error) {
+	items, err := s.ListHoldings(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	byCat := map[string]decimal.Decimal{}
+	total := decimal.Zero
+	for _, it := range items {
+		mv := mustDec(it.MarketValue)
+		if mv.IsZero() {
+			continue
+		}
+		byCat[it.UserCategory] = byCat[it.UserCategory].Add(mv)
+		total = total.Add(mv)
+	}
+	out := make([]AllocationItem, 0, len(byCat))
+	for cat, v := range byCat {
+		pct := decimal.Zero
+		if !total.IsZero() {
+			pct = v.Div(total).Mul(decimal.NewFromInt(100))
+		}
+		out = append(out, AllocationItem{Category: cat, Value: v.String(), Percent: pct.Round(2).String()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Category < out[j].Category })
+	return out, nil
+}

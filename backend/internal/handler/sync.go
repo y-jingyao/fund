@@ -1,0 +1,72 @@
+package handler
+
+import (
+	"net/http"
+
+	syncsvc "fundapp/internal/service/sync"
+
+	"github.com/gin-gonic/gin"
+)
+
+type SyncHandler struct {
+	syncSvc *syncsvc.Service
+}
+
+func NewSyncHandler(syncSvc *syncsvc.Service) *SyncHandler {
+	return &SyncHandler{syncSvc: syncSvc}
+}
+
+// Status 同步状态汇总。
+func (h *SyncHandler) Status(c *gin.Context) {
+	items, err := h.syncSvc.Status(c.Request.Context())
+	if abortIfErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, items)
+}
+
+// RunRequest 手动触发同步。
+type RunRequest struct {
+	Task string `json:"task" binding:"required"` // nav / dividend / profile / calendar / missing / backup / all
+}
+
+func (h *SyncHandler) Run(c *gin.Context) {
+	var req RunRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errorResponse(c, http.StatusBadRequest, err)
+		return
+	}
+	ctx := c.Request.Context()
+	var err error
+	switch req.Task {
+	case "nav":
+		h.syncSvc.SyncAllNavs(ctx)
+	case "dividend":
+		h.syncSvc.SyncAllDividends(ctx)
+	case "profile":
+		h.syncSvc.RefreshProfiles(ctx)
+	case "calendar":
+		err = h.syncSvc.SyncCalendar(ctx)
+	case "missing":
+		h.syncSvc.CheckMissingNavs(ctx)
+	case "backup":
+		err = h.syncSvc.Backup(ctx)
+	case "all":
+		err = h.syncSvc.SyncCalendar(ctx)
+		h.syncSvc.RefreshProfiles(ctx)
+		h.syncSvc.SyncAllNavs(ctx)
+		h.syncSvc.SyncAllDividends(ctx)
+		h.syncSvc.CheckMissingNavs(ctx)
+	default:
+		errorResponse(c, http.StatusBadRequest, errStr2("未知任务类型"))
+		return
+	}
+	if abortIfErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+type errStr2 string
+
+func (e errStr2) Error() string { return string(e) }

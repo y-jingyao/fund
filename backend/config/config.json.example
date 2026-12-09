@@ -1,0 +1,15 @@
+{
+  "addr": ":8080",
+  "data_dir": "data",
+  "timezone": "Asia/Shanghai",
+  "session_ttl_hours": 168,
+  "secure_cookie": false,
+  "http_timeout_seconds": 20,
+  "nav_sync_cron": "0 20 * * 1-5",
+  "info_sync_cron": "30 3 * * *",
+  "missing_cron": "0 6 * * *",
+  "dividend_cron": "0 5 * * 0",
+  "calendar_cron": "30 8 * * *",
+  "backup_cron": "0 4 * * *",
+  "backup_keep_num": 7
+}
