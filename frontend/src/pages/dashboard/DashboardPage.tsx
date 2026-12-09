@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import type { LineSeriesOption } from "echarts";
 import { api } from "../../api/client";
 import {
-  AllocationItem,
   CATEGORY_LABELS,
+  CategoryTrends,
+  DASH_CHART_KEYS,
+  DashboardSettings,
   DashboardSummary,
   Holding,
   Transaction,
@@ -11,14 +14,27 @@ import {
 } from "../../types";
 import { Card } from "../../components/ui/Card";
 import { Chart } from "../../components/Chart";
-import { fmtMoney, fmtPercent, fmtSignedMoney, isNegative, isPositive } from "../../utils/format";
+import { fmtMoney, fmtSignedMoney, fmtPercent, isNegative, isPositive } from "../../utils/format";
+
+// 四类分组固定配色
+const CATEGORY_COLORS: Record<string, string> = {
+  money: "#16a34a",
+  bond: "#2563eb",
+  hybrid: "#f59e0b",
+  stock: "#dc2626",
+};
+const TOTAL_COLOR = "#334155";
+
+type GroupMode = "daily" | "cum" | "value";
 
 export default function DashboardPage() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [trends, setTrends] = useState<Awaited<ReturnType<typeof fetchTrends>>>([]);
-  const [allocation, setAllocation] = useState<AllocationItem[]>([]);
+  const [trends, setTrends] = useState<{ date: string; total_value: string; income: string; cum_income: string }[]>([]);
+  const [catTrends, setCatTrends] = useState<CategoryTrends | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [recentTx, setRecentTx] = useState<Transaction[]>([]);
+  const [settings, setSettings] = useState<DashboardSettings>({});
+  const [groupMode, setGroupMode] = useState<GroupMode>("daily");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -26,31 +42,36 @@ export default function DashboardPage() {
   }, []);
 
   async function loadAll() {
-    const [s, t, a, h, tx] = await Promise.all([
+    const [s, t, ct, h, tx, st] = await Promise.all([
       api.get<DashboardSummary>("/api/dashboard/summary"),
-      fetchTrends(),
-      api.get<AllocationItem[]>("/api/dashboard/allocation"),
+      api.get<{ date: string; total_value: string; income: string; cum_income: string }[]>(
+        "/api/dashboard/trends?days=120"
+      ),
+      api.get<CategoryTrends>("/api/dashboard/category-trends?days=120"),
       api.get<Holding[]>("/api/holdings"),
       api.get<Transaction[]>("/api/transactions"),
+      api.get<DashboardSettings>("/api/settings/dashboard"),
     ]);
     setSummary(s);
     setTrends(t);
-    setAllocation(a);
+    setCatTrends(ct);
     setHoldings(h.filter((x) => Number(x.shares) > 0 || Number(x.realized_income) !== 0));
     setRecentTx(tx.slice(0, 8));
+    setSettings(st);
   }
 
-  async function fetchTrends() {
-    return api.get<{ date: string; total_value: string; income: string; cum_income: string }[]>(
-      "/api/dashboard/trends?days=120"
-    );
-  }
+  const chartOn = (key: string) => settings[key] !== "0"; // 默认开
+  const mergeValue = settings[DASH_CHART_KEYS.mergeValueGroup] === "1";
+  const categories = useMemo(
+    () => (catTrends ? Object.keys(catTrends.categories) : []),
+    [catTrends]
+  );
 
   if (error) return <div className="text-red-600">{error}</div>;
-  if (!summary) return <div className="text-slate-500">加载中...</div>;
+  if (!summary || !catTrends) return <div className="text-slate-500">加载中...</div>;
 
   const statCards = [
-    { label: "总资产", value: fmtMoney(summary.total_assets), cls: "" },
+    { label: "投资总额", value: fmtMoney(summary.total_assets), cls: "" },
     {
       label: "累计收益",
       value: fmtSignedMoney(summary.total_income),
@@ -63,6 +84,38 @@ export default function DashboardPage() {
     },
     { label: "总收益率", value: fmtPercent(summary.total_return_rate), cls: "" },
   ];
+
+  const catLabel = (c: string) => CATEGORY_LABELS[c] || c;
+
+  // 分组图表：每日收益 / 累计收益 / 金额（金额模式可并入投资总额线）
+  const groupSeries = () => {
+    const pick = (v: { value: string; income: string; cum_income: string } | undefined) => {
+      if (!v) return null;
+      if (groupMode === "daily") return Number(v.income);
+      if (groupMode === "cum") return Number(v.cum_income);
+      return Number(v.value);
+    };
+    const series: LineSeriesOption[] = categories.map((cat) => ({
+      name: catLabel(cat),
+      type: "line" as const,
+      data: catTrends.categories[cat].map(pick),
+      showSymbol: false,
+      connectNulls: true,
+      itemStyle: { color: CATEGORY_COLORS[cat] || "#64748b" },
+    }));
+    if (groupMode === "value" && mergeValue) {
+      series.push({
+        name: "投资总额",
+        type: "line" as const,
+        data: catTrends.total.map(pick),
+        showSymbol: false,
+        connectNulls: true,
+        itemStyle: { color: TOTAL_COLOR },
+        lineStyle: { width: 3 },
+      });
+    }
+    return series;
+  };
 
   return (
     <div className="space-y-6">
@@ -82,85 +135,171 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <h3 className="mb-2 text-sm font-medium">总资产趋势</h3>
-          <Chart
-            option={{
-              tooltip: { trigger: "axis" },
-              xAxis: { type: "category", data: trends.map((t) => t.date) },
-              yAxis: { type: "value", scale: true },
-              grid: { left: 60, right: 20, top: 20, bottom: 30 },
-              series: [
-                {
-                  type: "line",
-                  data: trends.map((t) => Number(t.total_value)),
+        {chartOn(DASH_CHART_KEYS.value) && !mergeValue && (
+          <Card>
+            <h3 className="mb-2 text-sm font-medium">投资总额趋势</h3>
+            <Chart
+              option={{
+                tooltip: { trigger: "axis" },
+                xAxis: { type: "category", data: trends.map((t) => t.date) },
+                yAxis: { type: "value", scale: true },
+                grid: { left: 60, right: 20, top: 20, bottom: 30 },
+                series: [
+                  {
+                    type: "line",
+                    data: trends.map((t) => Number(t.total_value)),
+                    showSymbol: false,
+                    areaStyle: { opacity: 0.1 },
+                  },
+                ],
+              }}
+            />
+          </Card>
+        )}
+        {chartOn(DASH_CHART_KEYS.cumIncome) && (
+          <Card>
+            <h3 className="mb-2 text-sm font-medium">收益趋势（累计）</h3>
+            <Chart
+              option={{
+                tooltip: { trigger: "axis" },
+                xAxis: { type: "category", data: trends.map((t) => t.date) },
+                yAxis: { type: "value", scale: true },
+                grid: { left: 60, right: 20, top: 20, bottom: 30 },
+                series: [
+                  {
+                    type: "line",
+                    data: trends.map((t) => Number(t.cum_income)),
+                    showSymbol: false,
+                    itemStyle: { color: "#dc2626" },
+                  },
+                ],
+              }}
+            />
+          </Card>
+        )}
+        {chartOn(DASH_CHART_KEYS.dailyIncome) && (
+          <Card>
+            <h3 className="mb-2 text-sm font-medium">每日收益</h3>
+            <Chart
+              option={{
+                tooltip: { trigger: "axis" },
+                xAxis: { type: "category", data: trends.map((t) => t.date) },
+                yAxis: { type: "value", scale: true },
+                grid: { left: 60, right: 20, top: 20, bottom: 30 },
+                series: [
+                  {
+                    type: "bar",
+                    data: trends.map((t) => ({
+                      value: Number(t.income),
+                      itemStyle: { color: Number(t.income) >= 0 ? "#16a34a" : "#dc2626" },
+                    })),
+                  },
+                ],
+              }}
+            />
+          </Card>
+        )}
+        {chartOn(DASH_CHART_KEYS.group) && (
+          <Card>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-sm font-medium">分组图表</h3>
+              <div className="flex gap-1 text-xs">
+                {(
+                  [
+                    ["daily", "每日收益"],
+                    ["cum", "累计收益"],
+                    ["value", mergeValue ? "金额（含总额）" : "金额"],
+                  ] as [GroupMode, string][]
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    onClick={() => setGroupMode(m)}
+                    className={`rounded px-2 py-1 ${
+                      groupMode === m
+                        ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Chart
+              option={{
+                tooltip: { trigger: "axis" },
+                legend: { top: 0 },
+                xAxis: { type: "category", data: catTrends.dates },
+                yAxis: { type: "value", scale: true },
+                grid: { left: 60, right: 20, top: 30, bottom: 30 },
+                series: groupSeries(),
+              }}
+            />
+          </Card>
+        )}
+        {chartOn(DASH_CHART_KEYS.allocation) && (
+          <Card>
+            <h3 className="mb-2 text-sm font-medium">四类基金分布（金额与占比，随日期变化）</h3>
+            <Chart
+              option={{
+                tooltip: {
+                  trigger: "axis",
+                  formatter: (params) => {
+                    const items = (Array.isArray(params) ? params : [params]) as {
+                      marker?: string;
+                      seriesName?: string;
+                      value?: unknown;
+                      axisValue?: string;
+                      name?: string;
+                    }[];
+                    const total = items.reduce((s, p) => s + (Number(p.value) || 0), 0);
+                    const lines = items.map((p) => {
+                      const v = Number(p.value) || 0;
+                      const pct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
+                      return `${p.marker ?? ""} ${p.seriesName ?? ""}: ${fmtMoney(v)} (${pct}%)`;
+                    });
+                    return [items[0]?.axisValue ?? items[0]?.name ?? "", ...lines].join("<br/>");
+                  },
+                },
+                legend: { top: 0 },
+                xAxis: { type: "category", data: catTrends.dates },
+                yAxis: { type: "value", scale: true },
+                grid: { left: 60, right: 20, top: 30, bottom: 30 },
+                series: categories.map((cat) => ({
+                  name: catLabel(cat),
+                  type: "line" as const,
+                  stack: "total",
+                  areaStyle: { opacity: 0.5 },
                   showSymbol: false,
-                  areaStyle: { opacity: 0.1 },
-                },
-              ],
-            }}
-          />
-        </Card>
-        <Card>
-          <h3 className="mb-2 text-sm font-medium">收益趋势（累计）</h3>
-          <Chart
-            option={{
-              tooltip: { trigger: "axis" },
-              xAxis: { type: "category", data: trends.map((t) => t.date) },
-              yAxis: { type: "value", scale: true },
-              grid: { left: 60, right: 20, top: 20, bottom: 30 },
-              series: [
-                {
-                  type: "line",
-                  data: trends.map((t) => Number(t.cum_income)),
-                  showSymbol: false,
-                  itemStyle: { color: "#dc2626" },
-                },
-              ],
-            }}
-          />
-        </Card>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card>
-          <h3 className="mb-2 text-sm font-medium">四类基金资产分布</h3>
-          <Chart
-            option={{
-              tooltip: { trigger: "item" },
-              series: [
-                {
-                  type: "pie",
-                  radius: ["40%", "70%"],
-                  data: allocation.map((a) => ({
-                    name: CATEGORY_LABELS[a.category] || a.category,
-                    value: Number(a.value),
-                  })),
-                },
-              ],
-            }}
-            height={240}
-          />
-        </Card>
-        <Card className="lg:col-span-2">
-          <h3 className="mb-2 text-sm font-medium">基金配置比例</h3>
-          <Chart
-            option={{
-              tooltip: {},
-              xAxis: { type: "category", data: holdings.filter((h) => Number(h.market_value) > 0).map((h) => h.user_alias || h.fund_name) },
-              yAxis: { type: "value" },
-              grid: { left: 60, right: 20, top: 20, bottom: 60 },
-              series: [
-                {
-                  type: "bar",
-                  data: holdings.filter((h) => Number(h.market_value) > 0).map((h) => Number(h.market_value)),
-                  itemStyle: { color: "#334155" },
-                },
-              ],
-            }}
-            height={240}
-          />
-        </Card>
+                  connectNulls: true,
+                  data: catTrends.categories[cat].map((v) => (v ? Number(v.value) : null)),
+                  itemStyle: { color: CATEGORY_COLORS[cat] || "#64748b" },
+                })),
+              }}
+            />
+          </Card>
+        )}
+        {chartOn(DASH_CHART_KEYS.fundBar) && (
+          <Card>
+            <h3 className="mb-2 text-sm font-medium">基金配置比例</h3>
+            <Chart
+              option={{
+                tooltip: {},
+                xAxis: { type: "category", data: holdings.filter((h) => Number(h.market_value) > 0).map((h) => h.user_alias || h.fund_name) },
+                yAxis: { type: "value" },
+                grid: { left: 60, right: 20, top: 20, bottom: 60 },
+                series: [
+                  {
+                    type: "bar",
+                    data: holdings.filter((h) => Number(h.market_value) > 0).map((h) => Number(h.market_value)),
+                    itemStyle: { color: "#334155" },
+                  },
+                ],
+              }}
+              height={240}
+            />
+          </Card>
+        )}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

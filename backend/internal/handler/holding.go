@@ -192,3 +192,17 @@ func (h *HoldingHandler) DashboardAllocation(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, items)
 }
+
+func (h *HoldingHandler) DashboardCategoryTrends(c *gin.Context) {
+	days := 120
+	if v := c.Query("days"); v != "" {
+		if n, err := parseUint(v); err == nil && n > 0 && n <= 2000 {
+			days = int(n)
+		}
+	}
+	trends, err := h.holdSvc.DashboardCategoryTrends(c.Request.Context(), days)
+	if abortIfErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, trends)
+}

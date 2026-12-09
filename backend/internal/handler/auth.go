@@ -87,3 +87,26 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	c.SetCookie(CookieName, "", -1, "/", "", h.secureCookie, true)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
+
+type usernameRequest struct {
+	Username string `json:"username" binding:"required"`
+}
+
+// ChangeUsername 修改账号名（不影响当前会话）。
+func (h *AuthHandler) ChangeUsername(c *gin.Context) {
+	user := middleware.CurrentUser(c)
+	if user == nil {
+		errorResponse(c, http.StatusUnauthorized, errUnauthorized)
+		return
+	}
+	var req usernameRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errorResponse(c, http.StatusBadRequest, err)
+		return
+	}
+	if err := h.authSvc.ChangeUsername(c.Request.Context(), user.ID, req.Username); err != nil {
+		errorResponse(c, http.StatusBadRequest, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

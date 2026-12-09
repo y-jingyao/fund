@@ -51,14 +51,15 @@ func (s *Service) BuildEvents(ctx context.Context, fundID uint) ([]Event, error)
 		case model.DirectionBuy:
 			shares := decStr(tx.ConfirmedShares)
 			amount := decStr(tx.ApplicationAmount)
-			date := tx.IncomeStartDate
-			if date == "" {
-				date = tx.ExpectedConfirmDate
+			// 份额按 T 日净值确认，市值自 T 日起计入；可持有（分红/可卖出）自确认日起算
+			holdDate := tx.IncomeStartDate
+			if holdDate == "" {
+				holdDate = tx.ExpectedConfirmDate
 			}
-			if date == "" {
-				date = tx.TradeDate
+			if holdDate == "" {
+				holdDate = tx.TradeDate
 			}
-			events = append(events, Event{Date: date, Type: EventBuy, Shares: shares, Amount: amount})
+			events = append(events, Event{Date: tx.TradeDate, Type: EventBuy, Shares: shares, Amount: amount, HoldDate: holdDate})
 		case model.DirectionSell:
 			shares := decStr(tx.ConfirmedShares)
 			if shares.IsZero() {
@@ -200,7 +201,7 @@ func (s *Service) AvailableShares(ctx context.Context, fundID uint) (decimal.Dec
 }
 
 // AvailableSharesAt 计算指定 T 日可用于卖出的份额：
-// 仅统计在该日已生效的份额（买入以收益起算日/确认日生效），
+// 仅统计在该日已确认生效的份额（买入自确认日/收益起算日起可卖出），
 // 减去该日（含）之前已确认卖出与未确认卖出占用。
 // asOfDate 为空表示不限制日期（当前全部持仓）。
 func (s *Service) AvailableSharesAt(ctx context.Context, fundID uint, asOfDate string) (decimal.Decimal, error) {
@@ -210,7 +211,12 @@ func (s *Service) AvailableSharesAt(ctx context.Context, fundID uint, asOfDate s
 	}
 	held := decimal.Zero
 	for _, e := range events {
-		if asOfDate != "" && e.Date > asOfDate {
+		// 买入/初始/再投资份额按可持有日期生效，卖出按交易日扣减
+		effDate := e.Date
+		if e.Type != EventSell {
+			effDate = e.holdDate()
+		}
+		if asOfDate != "" && effDate > asOfDate {
 			continue
 		}
 		switch e.Type {

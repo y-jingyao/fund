@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -166,6 +167,24 @@ func (s *Service) ChangePassword(ctx context.Context, userID uint, oldPassword, 
 		}
 		return tx.Where("admin_user_id = ?", userID).Delete(&model.Session{}).Error
 	})
+}
+
+// ChangeUsername 修改账号名（需唯一）。会话与密码不受影响。
+func (s *Service) ChangeUsername(ctx context.Context, userID uint, newUsername string) error {
+	newUsername = strings.TrimSpace(newUsername)
+	if len(newUsername) < 2 || len(newUsername) > 32 {
+		return fmt.Errorf("账号名长度需为 2-32 个字符")
+	}
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&model.AdminUser{}).
+		Where("username = ? AND id != ?", newUsername, userID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return fmt.Errorf("账号名已存在")
+	}
+	return s.db.WithContext(ctx).Model(&model.AdminUser{}).
+		Where("id = ?", userID).Update("username", newUsername).Error
 }
 
 // CleanupExpired 清理过期会话。

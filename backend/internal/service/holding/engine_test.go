@@ -30,10 +30,11 @@ func TestBuySharesCalculation(t *testing.T) {
 	assertEq(t, p.AvgCost, "1.25", "avg cost")
 }
 
-// §16 收益：单次买入收益（§7.2 示例：12-08 净值 1.25 买入 800 份，12-09 净值 1.26 => 当日收益 8 元）
+// §16 收益：单次买入收益（T=12-08 净值 1.25 买入 800 份，12-09 净值 1.26 => 12-09 收益 8 元）
+// 份额于 T 日（12-08）计入市值，买入价即 T 日净值，T 日当日无收益，收益自下一净值日起算。
 func TestSingleBuyIncome(t *testing.T) {
 	events := []Event{
-		{Date: "2026-12-09", Type: EventBuy, Shares: d("800"), Amount: d("1000")},
+		{Date: "2026-12-08", Type: EventBuy, Shares: d("800"), Amount: d("1000")},
 	}
 	navs := []NavSnapshot{
 		{Date: "2026-12-08", UnitNav: d("1.25")},
@@ -43,7 +44,8 @@ func TestSingleBuyIncome(t *testing.T) {
 	if len(series) != 2 {
 		t.Fatalf("series len %d", len(series))
 	}
-	// 12-08：份额未生效，收益 0
+	// 12-08：份额当日生效，市值 = 800 × 1.25 = 1000（T 日即体现），当日收益 0
+	assertEq(t, series[0].Value, "1000", "12-08 value")
 	assertEq(t, series[0].Income, "0", "12-08 income")
 	// 12-09：800 × (1.26-1.25) = 8
 	assertEq(t, series[1].Income, "8", "12-09 income")
@@ -221,8 +223,9 @@ func TestDailyIncomeSeriesWithSell(t *testing.T) {
 	assertEq(t, series[1].Income, "100", "01-06 income")
 	// 01-07 收益 = 1000×0.1 = 100；累计 200
 	assertEq(t, series[2].Income, "100", "01-07 income")
-	// 01-08：份额 500（卖出后），净值不变收益 0；累计 = 200 + 已实现 100 = 300
+	// 01-08：份额 500（卖出后），净值不变收益 0；
+	// 累计 = 未实现 100（500 份×(1.2-1.0)）+ 已实现 100（卖出 500 份赚 100）= 200，不重复计数
 	assertEq(t, series[3].Shares, "500", "01-08 shares")
 	assertEq(t, series[3].Income, "0", "01-08 income")
-	assertEq(t, series[3].CumIncome, "300", "01-08 cum (realized included)")
+	assertEq(t, series[3].CumIncome, "200", "01-08 cum (realized included)")
 }

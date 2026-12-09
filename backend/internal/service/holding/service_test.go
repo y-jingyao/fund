@@ -70,6 +70,43 @@ func TestAvailableSharesAt(t *testing.T) {
 	}
 }
 
+// TestBuyEventEffectiveAtTradeDate 回归测试：买入确认后份额市值自 T 日（交易日）起计入，
+// 可持有日期（分红/可卖出校验）仍为确认日。
+func TestBuyEventEffectiveAtTradeDate(t *testing.T) {
+	db := setupTestDB(t)
+	svc := New(db)
+	ctx := context.Background()
+
+	fund := model.Fund{FundCode: "003096", FundName: "中欧医疗健康混合C", ShareClass: "C"}
+	if err := db.Create(&fund).Error; err != nil {
+		t.Fatal(err)
+	}
+	tx := model.Transaction{
+		FundID: fund.ID, Direction: model.DirectionBuy,
+		TradeDate: "2026-12-07", ExpectedConfirmDate: "2026-12-08",
+		ActualConfirmDate: "2026-12-08", IncomeStartDate: "2026-12-08",
+		ApplicationAmount: "1000", ConfirmedShares: "800",
+		Status: model.TxStatusConfirmed, DataAccuracy: model.AccuracyActual,
+	}
+	if err := db.Create(&tx).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := svc.BuildEvents(ctx, fund.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("events len %d", len(events))
+	}
+	if events[0].Date != "2026-12-07" {
+		t.Fatalf("event date = %s, want trade date 2026-12-07", events[0].Date)
+	}
+	if events[0].HoldDate != "2026-12-08" {
+		t.Fatalf("event hold date = %s, want confirm date 2026-12-08", events[0].HoldDate)
+	}
+}
+
 // TestSellCostAfterConfirm 回归测试：买入确认后同日卖出，成本按移动加权平均正确分摊。
 func TestSellCostAfterConfirm(t *testing.T) {
 	db := setupTestDB(t)

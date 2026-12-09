@@ -255,26 +255,7 @@ func (s *Service) DashboardTrends(ctx context.Context, days int) ([]TrendPoint, 
 	}
 	byDate := map[string]*TrendPoint{}
 	for _, f := range funds {
-		events, err := s.BuildEvents(ctx, f.ID)
-		if err != nil {
-			return nil, err
-		}
-		if len(events) == 0 {
-			continue
-		}
-		var series []DailyIncomePoint
-		if f.IsMoneyFund() {
-			series, err = s.MoneyIncomeSeries(ctx, f.ID, "")
-		} else {
-			navs, err2 := s.NavSeries(ctx, f.ID, "")
-			if err2 != nil {
-				return nil, err2
-			}
-			if len(navs) == 0 {
-				continue
-			}
-			series = DailyIncomeSeries(events, navs)
-		}
+		series, err := s.fundDailySeries(ctx, f)
 		if err != nil {
 			return nil, err
 		}
@@ -309,6 +290,129 @@ func (s *Service) DashboardTrends(ctx context.Context, days int) ([]TrendPoint, 
 func mustDec(s string) decimal.Decimal {
 	d, _ := decimal.NewFromString(s)
 	return d
+}
+
+// fundDailySeries 单只基金的每日收益序列（货币基金按万份收益口径）。
+func (s *Service) fundDailySeries(ctx context.Context, f model.Fund) ([]DailyIncomePoint, error) {
+	events, err := s.BuildEvents(ctx, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	if f.IsMoneyFund() {
+		return s.MoneyIncomeSeries(ctx, f.ID, "")
+	}
+	navs, err := s.NavSeries(ctx, f.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	if len(navs) == 0 {
+		return nil, nil
+	}
+	return DailyIncomeSeries(events, navs), nil
+}
+
+// CategoryTrendValue 单个分组某日趋势数值。
+type CategoryTrendValue struct {
+	Value     string `json:"value"`      // 当日市值
+	Income    string `json:"income"`     // 当日收益
+	CumIncome string `json:"cum_income"` // 截至当日累计收益
+}
+
+// CategoryTrends 分组趋势：按用户分类汇总的每日市值/收益序列。
+type CategoryTrends struct {
+	Dates      []string                          `json:"dates"`
+	Categories map[string][]CategoryTrendValue   `json:"categories"` // key: user_category，与 Dates 对齐（无数据的日期为 nil）
+	Total      []CategoryTrendValue              `json:"total"`      // 全组合汇总，与 Dates 对齐
+}
+
+// DashboardCategoryTrends 四类分组趋势（每日收益/累计收益/市值），供分组图表与分布图表使用。
+func (s *Service) DashboardCategoryTrends(ctx context.Context, days int) (*CategoryTrends, error) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
+		return nil, err
+	}
+	// date -> category -> 聚合
+	byDate := map[string]map[string]*CategoryTrendValue{}
+	totalByDate := map[string]*CategoryTrendValue{}
+	for _, f := range funds {
+		series, err := s.fundDailySeries(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		if len(series) == 0 {
+			continue
+		}
+		cat := f.UserCategory
+		for _, pt := range series {
+			m := byDate[pt.Date]
+			if m == nil {
+				m = map[string]*CategoryTrendValue{}
+				byDate[pt.Date] = m
+			}
+			agg := m[cat]
+			if agg == nil {
+				agg = &CategoryTrendValue{}
+				m[cat] = agg
+			}
+			agg.Value = mustDec(agg.Value).Add(pt.Value).String()
+			agg.Income = mustDec(agg.Income).Add(pt.Income).String()
+			agg.CumIncome = mustDec(agg.CumIncome).Add(pt.CumIncome).String()
+
+			tot := totalByDate[pt.Date]
+			if tot == nil {
+				tot = &CategoryTrendValue{}
+				totalByDate[pt.Date] = tot
+			}
+			tot.Value = mustDec(tot.Value).Add(pt.Value).String()
+			tot.Income = mustDec(tot.Income).Add(pt.Income).String()
+			tot.CumIncome = mustDec(tot.CumIncome).Add(pt.CumIncome).String()
+		}
+	}
+	dates := make([]string, 0, len(byDate))
+	for d := range byDate {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+	if days > 0 && len(dates) > days {
+		dates = dates[len(dates)-days:]
+	}
+	// 收集出现过的分类（按固定顺序）
+	catSet := map[string]bool{}
+	for _, d := range dates {
+		for cat := range byDate[d] {
+			catSet[cat] = true
+		}
+	}
+	cats := make([]string, 0, len(catSet))
+	for _, c := range []string{model.CategoryMoney, model.CategoryBond, model.CategoryHybrid, model.CategoryStock} {
+		if catSet[c] {
+			cats = append(cats, c)
+		}
+	}
+	out := &CategoryTrends{
+		Dates:      dates,
+		Categories: map[string][]CategoryTrendValue{},
+		Total:      make([]CategoryTrendValue, len(dates)),
+	}
+	for i, d := range dates {
+		if t := totalByDate[d]; t != nil {
+			out.Total[i] = *t
+		}
+		for _, cat := range cats {
+			arr := out.Categories[cat]
+			if arr == nil {
+				arr = make([]CategoryTrendValue, len(dates))
+				out.Categories[cat] = arr
+			}
+			if v := byDate[d][cat]; v != nil {
+				arr[i] = *v
+			}
+		}
+	}
+	return out, nil
 }
 
 // AllocationItem 基金配置比例（按用户分类汇总）。

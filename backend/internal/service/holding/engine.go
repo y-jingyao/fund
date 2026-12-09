@@ -28,11 +28,20 @@ const (
 
 // Event 持仓时间线事件（按日期排序处理）。
 type Event struct {
-	Date     string          // 生效日期 YYYY-MM-DD
+	Date     string          // 生效日期 YYYY-MM-DD（买入为 T 日，份额自 T 日起计入市值）
 	Type     EventType
 	Shares   decimal.Decimal // buy/open/sell/div_reinv 的份额变动（sell 为正值表示卖出量）
 	Amount   decimal.Decimal // buy 的成本金额 / sell 的卖出金额 / 分红总额（每份分红×份额，由调用方算好后传 PerShare 或 Amount）
 	PerShare decimal.Decimal // 分红事件：每份分红金额
+	HoldDate string          // 份额可持有日期（买入为确认日，用于分红权益确认与可卖出校验；空则取 Date）
+}
+
+// holdDate 份额可持有的生效日期（用于分红登记日份额确认与可卖出份额校验）。
+func (e Event) holdDate() string {
+	if e.HoldDate != "" {
+		return e.HoldDate
+	}
+	return e.Date
 }
 
 // Position 当前持仓状态。
@@ -90,13 +99,14 @@ func (p *Position) ApplyAll(events []Event) {
 }
 
 // SharesAt 计算指定日期收盘时的份额（含当日事件），用于分红份额确认。
+// 买入份额按可持有日期（确认日）计入：登记日当天买入的份额尚未确认，不享有分红。
 func SharesAt(events []Event, date string) decimal.Decimal {
 	sorted := make([]Event, len(events))
 	copy(sorted, events)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Date < sorted[j].Date })
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].holdDate() < sorted[j].holdDate() })
 	shares := decimal.Zero
 	for _, e := range sorted {
-		if e.Date > date {
+		if e.holdDate() > date {
 			break
 		}
 		switch e.Type {
@@ -164,12 +174,14 @@ type DailyIncomePoint struct {
 	Shares   decimal.Decimal // 当日收盘份额
 	Nav      decimal.Decimal // 当日净值
 	Value    decimal.Decimal // 当日市值
-	Income   decimal.Decimal // 当日收益 = Shares×(当日净值-前一净值日净值)
-	CumIncome decimal.Decimal // 截至当日累计未实现+已实现（不含分红）
+	Income   decimal.Decimal // 当日收益 = 当日市值 - 前一净值日市值 - 当日净投入
+	CumIncome decimal.Decimal // 截至当日累计收益（含已实现，不含现金分红）
 }
 
 // MoneyIncomeSeries 货币基金每日收益序列。
-// 规则：当日收益 = 当日收盘份额 × 当日万份收益 / 10000；市值 = 份额 × 1。
+// 规则：当日收益 = 当日计息份额 × 当日万份收益 / 10000；市值 = 份额 × 1。
+// 买入份额于 T 日计入市值，但自下一日起计息（当日事件在收益计算后生效）；
+// 卖出于 T 日减少份额，当日卖出部分不再计息。
 // incomes 为 nav_type=money 的数据（DailyGrowth 存万份收益），按日期排序。
 func MoneyIncomeSeries(events []Event, incomes []NavSnapshot) []DailyIncomePoint {
 	if len(incomes) == 0 {
@@ -179,26 +191,43 @@ func MoneyIncomeSeries(events []Event, incomes []NavSnapshot) []DailyIncomePoint
 	copy(sorted, events)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Date < sorted[j].Date })
 
+	applyEvent := func(e Event, shares, realized *decimal.Decimal) {
+		switch e.Type {
+		case EventOpen, EventBuy, EventDividendReinvest:
+			*shares = shares.Add(e.Shares)
+		case EventSell:
+			*realized = realized.Add(e.Amount.Sub(e.Shares)) // 货币基金净值恒为 1，成本即份额
+			*shares = shares.Sub(e.Shares)
+		}
+	}
+
 	out := make([]DailyIncomePoint, 0, len(incomes))
 	shares := decimal.Zero
 	realized := decimal.Zero
 	cum := decimal.Zero
 	ei := 0
 	for _, n := range incomes {
-		for ei < len(sorted) && sorted[ei].Date <= n.Date {
-			e := sorted[ei]
-			switch e.Type {
-			case EventOpen, EventBuy, EventDividendReinvest:
-				shares = shares.Add(e.Shares)
-			case EventSell:
-				realized = realized.Add(e.Amount.Sub(e.Shares)) // 货币基金净值恒为 1，成本即份额
-				shares = shares.Sub(e.Shares)
+		// 先处理当日之前生效的事件
+		for ei < len(sorted) && sorted[ei].Date < n.Date {
+			applyEvent(sorted[ei], &shares, &realized)
+			ei++
+		}
+		// 当日事件：卖出在计息前处理，买入/再投资在计息后生效
+		buyStart := ei
+		for ei < len(sorted) && sorted[ei].Date == n.Date {
+			if sorted[ei].Type == EventSell {
+				applyEvent(sorted[ei], &shares, &realized)
 			}
 			ei++
 		}
 		// n.UnitNav 字段在此处存万份收益（调用方转换）
 		income := shares.Mul(n.UnitNav).Div(decimal.NewFromInt(10000))
 		cum = cum.Add(income)
+		for _, e := range sorted[buyStart:ei] {
+			if e.Type != EventSell {
+				applyEvent(e, &shares, &realized)
+			}
+		}
 		out = append(out, DailyIncomePoint{
 			Date: n.Date, Shares: shares,
 			Nav: decimal.NewFromInt(1), Value: shares,
@@ -224,7 +253,12 @@ func TotalMoneyIncome(events []Event, incomes []NavSnapshot) decimal.Decimal {
 
 // DailyIncomeSeries 计算净值日序列的每日收益。
 // navs 需按日期排序且均为正式净值；缺失日期由调用方控制序列范围。
-// 规则：份额于买入确认日（income_start_date）生效，卖出于 trade_date 减少。
+// 规则：买入份额于 T 日（交易日）按 T 日净值计入市值；买入价即当日净值，
+// 当日无价差收益，收益自下一净值日起算；卖出于 T 日减少份额。
+// 当日收益 = 当日市值 − 前一净值日市值 − 当日净投入（买入/初始金额 − 卖出到账），
+// 该口径下买卖价差与费用自动计入，已实现收益不会在累计收益中重复计算。
+// 现金分红不参与本序列（在 DividendIncome 单独计）；红利再投资无外部资金流，
+// 折算份额的市值增加体现为当日收益。
 func DailyIncomeSeries(events []Event, navs []NavSnapshot) []DailyIncomePoint {
 	if len(navs) == 0 {
 		return nil
@@ -235,50 +269,38 @@ func DailyIncomeSeries(events []Event, navs []NavSnapshot) []DailyIncomePoint {
 
 	out := make([]DailyIncomePoint, 0, len(navs))
 	shares := decimal.Zero
-	cost := decimal.Zero
-	realized := decimal.Zero
 	cum := decimal.Zero
 	ei := 0
-	var prevNav *decimal.Decimal
+	var prevValue *decimal.Decimal
 	for _, n := range navs {
-		// 先处理当日（含）之前生效的事件
+		// 应用当日（含）之前生效的事件，统计当日净投入（买入/初始投入 − 卖出到账）
+		inflow := decimal.Zero
 		for ei < len(sorted) && sorted[ei].Date <= n.Date {
 			e := sorted[ei]
 			switch e.Type {
-			case EventOpen, EventBuy, EventDividendReinvest:
+			case EventOpen, EventBuy:
 				shares = shares.Add(e.Shares)
-				if e.Type != EventDividendReinvest {
-					cost = cost.Add(e.Amount)
-				}
+				inflow = inflow.Add(e.Amount)
 			case EventSell:
-				avg := decimal.Zero
-				if !shares.IsZero() {
-					avg = cost.Div(shares)
-				}
-				costOut := e.Shares.Mul(avg)
-				realized = realized.Add(e.Amount.Sub(costOut))
 				shares = shares.Sub(e.Shares)
-				cost = cost.Sub(costOut)
-				if shares.IsZero() {
-					cost = decimal.Zero
-				}
+				inflow = inflow.Sub(e.Amount)
+			case EventDividendReinvest:
+				shares = shares.Add(e.Shares)
 			}
 			ei++
 		}
 		value := shares.Mul(n.UnitNav)
 		var income decimal.Decimal
-		if prevNav != nil {
-			// 当日收益 = 当日收盘份额 × 净值变动
-			income = shares.Mul(n.UnitNav.Sub(*prevNav))
+		if prevValue != nil {
+			income = value.Sub(*prevValue).Sub(inflow)
 		}
 		cum = cum.Add(income)
 		out = append(out, DailyIncomePoint{
 			Date: n.Date, Shares: shares, Nav: n.UnitNav,
-			Value: value, Income: income,
-			CumIncome: realized.Add(cum),
+			Value: value, Income: income, CumIncome: cum,
 		})
-		prev := n.UnitNav
-		prevNav = &prev
+		v := value
+		prevValue = &v
 	}
 	return out
 }

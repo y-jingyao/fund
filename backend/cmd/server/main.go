@@ -99,6 +99,7 @@ func main() {
 		protected.POST("/auth/logout", authH.Logout)
 		protected.GET("/auth/me", authH.Me)
 		protected.PUT("/auth/password", authH.ChangePassword)
+		protected.PUT("/auth/username", authH.ChangeUsername)
 
 		fundH := handler.NewFundHandler(fundSvc)
 		protected.GET("/funds", fundH.List)
@@ -138,10 +139,15 @@ func main() {
 		protected.GET("/dashboard/summary", holdH.DashboardSummary)
 		protected.GET("/dashboard/trends", holdH.DashboardTrends)
 		protected.GET("/dashboard/allocation", holdH.DashboardAllocation)
+		protected.GET("/dashboard/category-trends", holdH.DashboardCategoryTrends)
 
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
 		protected.POST("/sync/run", syncH.Run)
+
+		settingsH := handler.NewSettingsHandler(gdb)
+		protected.GET("/settings/dashboard", settingsH.GetDashboard)
+		protected.PUT("/settings/dashboard", settingsH.UpdateDashboard)
 	}
 
 	// 前端静态文件托管（SPA 路由回退到 index.html）

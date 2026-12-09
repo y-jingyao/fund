@@ -81,8 +81,10 @@ export default function SyncPage() {
   const statusOf = (key: string) => status.find((s) => s.key === key);
   const isFailed = (v: string) => v.startsWith("失败");
 
-  // 全局状态在前，单只基金状态在后，按 key 排序
-  const sorted = [...status].sort((a, b) => a.key.localeCompare(b.key));
+  // 日志按时间排列（最新在前）
+  const sorted = [...status].sort(
+    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+  );
 
   return (
     <div className="space-y-4">
@@ -100,7 +102,7 @@ export default function SyncPage() {
           ))}
         </div>
         <div className="mt-2 text-xs text-slate-500">
-          定时任务：交易日历每日 08:30；正式净值工作日 20:00；资料每日 03:30；缺失检查每日 06:00；分红每周日 05:00；备份每日 04:00。
+          定时任务：交易日历每日 08:30；正式净值工作日 20:00；资料每日 03:30；缺失检查每日 06:00；分红工作日 20:20；备份每日 16:00。
         </div>
       </Card>
 

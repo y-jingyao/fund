@@ -49,9 +49,9 @@ func Default() Config {
 		NavSyncCron:        "0 20 * * 1-5", // 交易日晚上 20:00
 		InfoSyncCron:       "30 3 * * *",   // 每日 03:30
 		MissingCron:        "0 6 * * *",    // 每日 06:00
-		DividendCron:       "0 5 * * 0",    // 每周日 05:00
+		DividendCron:       "20 20 * * 1-5", // 工作日 20:20
 		CalendarCron:       "30 8 * * *",   // 每日 08:30 自动同步交易日历
-		BackupCron:         "0 4 * * *",    // 每日 04:00
+		BackupCron:         "0 16 * * *",   // 每日 16:00
 		BackupKeepNum:      7,
 	}
 }

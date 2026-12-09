@@ -8,8 +8,8 @@
   "nav_sync_cron": "0 20 * * 1-5",
   "info_sync_cron": "30 3 * * *",
   "missing_cron": "0 6 * * *",
-  "dividend_cron": "0 5 * * 0",
+  "dividend_cron": "20 20 * * 1-5",
   "calendar_cron": "30 8 * * *",
-  "backup_cron": "0 4 * * *",
+  "backup_cron": "0 16 * * *",
   "backup_keep_num": 7
 }

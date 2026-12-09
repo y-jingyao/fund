@@ -91,6 +91,31 @@ export interface AllocationItem {
   percent: string;
 }
 
+export interface CategoryTrendValue {
+  value: string;
+  income: string;
+  cum_income: string;
+}
+
+export interface CategoryTrends {
+  dates: string[];
+  categories: Record<string, CategoryTrendValue[]>;
+  total: CategoryTrendValue[];
+}
+
+// 总览图表设置（"1" 开 / "0" 关）
+export type DashboardSettings = Record<string, string>;
+
+export const DASH_CHART_KEYS = {
+  value: "dashboard:chart:value",
+  cumIncome: "dashboard:chart:cum_income",
+  dailyIncome: "dashboard:chart:daily_income",
+  group: "dashboard:chart:group",
+  allocation: "dashboard:chart:allocation",
+  fundBar: "dashboard:chart:fund_bar",
+  mergeValueGroup: "dashboard:merge_value_group",
+} as const;
+
 export interface FundNav {
   id: number;
   fund_id: number;
