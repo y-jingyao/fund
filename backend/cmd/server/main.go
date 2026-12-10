@@ -133,8 +133,6 @@ func main() {
 		protected.GET("/holdings", holdH.List)
 		protected.GET("/holdings/:id", holdH.Get)
 		protected.GET("/opening-balances", holdH.ListOpeningBalances)
-		protected.POST("/opening-balances", holdH.CreateOpeningBalance)
-		protected.PUT("/opening-balances/:id", holdH.UpdateOpeningBalance)
 		protected.DELETE("/opening-balances/:id", holdH.DeleteOpeningBalance)
 		protected.GET("/dashboard/summary", holdH.DashboardSummary)
 		protected.GET("/dashboard/trends", holdH.DashboardTrends)

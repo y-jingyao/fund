@@ -26,7 +26,6 @@ export default function FundDetailPage() {
   const [navs, setNavs] = useState<FundNav[]>([]);
   const [txs, setTxs] = useState<Transaction[]>([]);
   const [dividends, setDividends] = useState<FundDividend[]>([]);
-  const [obOpen, setObOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [error, setError] = useState("");
 
@@ -185,7 +184,7 @@ export default function FundDetailPage() {
               <tr className="border-b text-left text-xs text-slate-500">
                 <th className="py-1">权益登记日</th>
                 <th>除息日</th>
-                <th className="text-right">每份分红</th>
+                <th className="pr-4 text-right">每份分红</th>
                 <th>发放日</th>
               </tr>
             </thead>
@@ -194,7 +193,7 @@ export default function FundDetailPage() {
                 <tr key={d.id} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="py-1.5">{d.record_date}</td>
                   <td>{d.ex_date}</td>
-                  <td className="text-right">{fmtNav(d.dividend_per_share)}</td>
+                  <td className="pr-4 text-right">{fmtNav(d.dividend_per_share)}</td>
                   <td>{d.payment_date}</td>
                 </tr>
               ))}
@@ -211,15 +210,9 @@ export default function FundDetailPage() {
       </div>
 
       <Card>
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-sm font-medium">初始持仓</h3>
-          <Button size="sm" variant="outline" onClick={() => setObOpen(true)}>
-            录入初始持仓
-          </Button>
-        </div>
+        <h3 className="mb-2 text-sm font-medium">初始持仓</h3>
         <OpeningBalanceList fundId={fundId} onChanged={load} />
       </Card>
-      <OpeningBalanceDialog fundId={fundId} open={obOpen} onClose={() => setObOpen(false)} onSaved={load} />
       <ManualNavDialog
         fundId={fundId}
         isMoneyFund={holding.is_money_fund}
@@ -343,71 +336,5 @@ function OpeningBalanceList({ fundId, onChanged }: { fundId: number; onChanged: 
         ))}
       </tbody>
     </table>
-  );
-}
-
-function OpeningBalanceDialog({
-  fundId,
-  open,
-  onClose,
-  onSaved,
-}: {
-  fundId: number;
-  open: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [date, setDate] = useState("");
-  const [shares, setShares] = useState("");
-  const [cost, setCost] = useState("");
-  const [remark, setRemark] = useState("");
-  const [error, setError] = useState("");
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError("");
-    try {
-      await api.post("/api/opening-balances", {
-        fund_id: fundId,
-        snapshot_date: date,
-        shares: shares || "0",
-        cost_amount: cost,
-        remark,
-      });
-      onSaved();
-      onClose();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  return (
-    <Dialog open={open} title="录入初始持仓" onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
-        <div className="text-xs text-slate-500">
-          初始持仓与正常买入交易分开保存。若只有投入金额没有份额，份额留空（填 0），系统按基准日净值估算并标记为估算数据。
-        </div>
-        <div>
-          <Label>基准日期</Label>
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-        </div>
-        <div>
-          <Label>初始份额（无准确份额时留空）</Label>
-          <Input value={shares} onChange={(e) => setShares(e.target.value)} />
-        </div>
-        <div>
-          <Label>初始成本（元）</Label>
-          <Input value={cost} onChange={(e) => setCost(e.target.value)} required />
-        </div>
-        <div>
-          <Label>备注</Label>
-          <Input value={remark} onChange={(e) => setRemark(e.target.value)} />
-        </div>
-        {error && <div className="text-sm text-red-600">{error}</div>}
-        <Button type="submit" className="w-full">
-          保存
-        </Button>
-      </form>
-    </Dialog>
   );
 }

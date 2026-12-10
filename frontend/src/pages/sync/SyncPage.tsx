@@ -81,10 +81,18 @@ export default function SyncPage() {
   const statusOf = (key: string) => status.find((s) => s.key === key);
   const isFailed = (v: string) => v.startsWith("失败");
 
-  // 日志按时间排列（最新在前）
-  const sorted = [...status].sort(
-    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-  );
+  // 日志按时间排列（最新在前）；单只基金的净值同步记录在下方表格展示，此处只列全局任务日志
+  const sorted = [...status]
+    .filter((s) => !s.key.startsWith("sync:nav:"))
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+
+  // 日志时间简写：MM-DD HH:mm
+  const fmtShort = (v: string) => {
+    const d = new Date(v);
+    if (Number.isNaN(d.getTime())) return v;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   return (
     <div className="space-y-4">
@@ -107,21 +115,28 @@ export default function SyncPage() {
       </Card>
 
       <Card>
-        <h3 className="mb-3 text-sm font-medium">同步状态</h3>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-medium">同步日志</h3>
+          <span className="text-xs text-slate-400">按时间倒序 · 单只基金净值同步结果见下方表格</span>
+        </div>
         {/* 固定区域，超出滚动，避免页面被日志撑长 */}
         <div className="max-h-80 space-y-1 overflow-y-auto">
           {sorted.map((s) => (
-            <div key={s.key} className="border-b border-slate-100 py-1.5 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <span className="text-sm">{statusLabel(s.key, funds)}</span>
+            <div key={s.key} className="border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <span className="w-20 shrink-0 font-mono text-xs text-slate-400">
+                  {fmtShort(s.updated_at)}
+                </span>
+                <span className="text-sm font-medium">{statusLabel(s.key, funds)}</span>
                 <Badge color={isFailed(s.value) ? "red" : "green"}>
                   {isFailed(s.value) ? "失败" : "正常"}
                 </Badge>
-                <span className="ml-auto shrink-0 text-xs text-slate-400">
-                  {fmtDateTime(s.updated_at)}
-                </span>
               </div>
-              <div className={`mt-0.5 break-all text-xs ${isFailed(s.value) ? "text-red-600 dark:text-red-400" : "text-slate-500"}`}>
+              <div
+                className={`mt-0.5 break-all pl-[5.75rem] text-xs ${
+                  isFailed(s.value) ? "text-red-600 dark:text-red-400" : "text-slate-500"
+                }`}
+              >
                 {s.value}
               </div>
             </div>
