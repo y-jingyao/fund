@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { Fund, SyncStatus } from "../../types";
+import { CronTask, Fund, SyncStatus } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Card, Badge } from "../../components/ui/Card";
 import { fmtDateTime } from "../../utils/format";
@@ -36,6 +36,7 @@ function statusLabel(key: string, funds: Fund[]): string {
 export default function SyncPage() {
   const [status, setStatus] = useState<SyncStatus[]>([]);
   const [funds, setFunds] = useState<Fund[]>([]);
+  const [cronTasks, setCronTasks] = useState<CronTask[]>([]);
   const [running, setRunning] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -43,6 +44,7 @@ export default function SyncPage() {
   const load = () => {
     api.get<SyncStatus[]>("/api/sync/status").then(setStatus).catch((e) => setError(e.message));
     api.get<Fund[]>("/api/funds?include_archived=true").then(setFunds);
+    api.get<CronTask[]>("/api/settings/cron").then(setCronTasks).catch(() => {});
   };
 
   useEffect(() => {
@@ -110,7 +112,11 @@ export default function SyncPage() {
           ))}
         </div>
         <div className="mt-2 text-xs text-slate-500">
-          定时任务（北京时间）：交易日历每日 08:30；正式净值每日 21:00；资料每日 03:30；缺失检查每日 06:00；分红每日 21:30；备份每日 16:00。
+          定时任务（北京时间）：
+          {cronTasks.length > 0
+            ? cronTasks.map((t) => `${t.label} ${t.time}`).join("；")
+            : "加载中…"}
+          。可在"设置"页修改。
         </div>
       </Card>
 

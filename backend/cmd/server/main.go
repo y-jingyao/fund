@@ -76,7 +76,7 @@ func main() {
 	}()
 
 	// 定时任务
-	sched := scheduler.New(cfg, syncSvc)
+	sched := scheduler.New(cfg, syncSvc, gdb)
 	sched.Start()
 	defer sched.Stop()
 
@@ -142,6 +142,10 @@ func main() {
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
 		protected.POST("/sync/run", syncH.Run)
+
+		settingsH := handler.NewSettingsHandler(sched)
+		protected.GET("/settings/cron", settingsH.GetCron)
+		protected.PUT("/settings/cron", settingsH.UpdateCron)
 	}
 
 	// 前端静态文件托管（SPA 路由回退到 index.html）

@@ -139,6 +139,14 @@ export interface SyncStatus {
   updated_at: string;
 }
 
+// 定时任务（time 为每日 HH:mm 北京时间；非每日型任务 time 为原始 cron 表达式）
+export interface CronTask {
+  name: string;
+  label: string;
+  time: string;
+  spec: string;
+}
+
 export const CATEGORY_LABELS: Record<string, string> = {
   money: "货币型",
   bond: "债券型",

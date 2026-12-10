@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
+import { CronTask } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Input, Label } from "../../components/ui/Input";
 import { Card } from "../../components/ui/Card";
@@ -11,6 +12,8 @@ export default function SettingsPage() {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [cronTasks, setCronTasks] = useState<CronTask[]>([]);
+  const [cronTimes, setCronTimes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const navigate = useNavigate();
@@ -19,6 +22,15 @@ export default function SettingsPage() {
     api.get<{ username: string }>("/api/auth/me").then((u) => {
       setUsername(u.username);
       setNewUsername(u.username);
+    });
+    api.get<CronTask[]>("/api/settings/cron").then((list) => {
+      setCronTasks(list);
+      const times: Record<string, string> = {};
+      for (const t of list) {
+        // 仅每日型任务可显示为时间输入；其他显示原始 cron
+        times[t.name] = /^\d{2}:\d{2}$/.test(t.time) ? t.time : "";
+      }
+      setCronTimes(times);
     });
   }, []);
 
@@ -56,6 +68,23 @@ export default function SettingsPage() {
       await api.put("/api/auth/password", { old_password: oldPassword, new_password: newPassword });
       setMessage("密码已修改，请重新登录");
       setTimeout(() => navigate("/login"), 1500);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const submitCron = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setMessage("");
+    // 只提交已填写时间的任务
+    const body: Record<string, string> = {};
+    for (const [k, v] of Object.entries(cronTimes)) {
+      if (v) body[k] = v;
+    }
+    try {
+      await api.put("/api/settings/cron", body);
+      setMessage("定时任务时间已保存并立即生效");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -103,6 +132,34 @@ export default function SettingsPage() {
             </div>
             <Button type="submit" className="w-full">
               修改密码
+            </Button>
+          </form>
+        </Card>
+
+        <Card>
+          <h3 className="mb-1 text-sm font-medium">定时任务（每日，北京时间）</h3>
+          <p className="mb-3 text-xs text-slate-500">保存后立即生效，无需重启服务。</p>
+          <form onSubmit={submitCron} className="space-y-3">
+            {cronTasks.map((t) => (
+              <div key={t.name} className="flex items-center justify-between gap-4">
+                <Label className="mb-0">{t.label}</Label>
+                {/^\d{2}:\d{2}$/.test(t.time) || cronTimes[t.name] !== "" ? (
+                  <Input
+                    type="time"
+                    className="w-32"
+                    value={cronTimes[t.name] ?? ""}
+                    onChange={(e) => setCronTimes({ ...cronTimes, [t.name]: e.target.value })}
+                    required
+                  />
+                ) : (
+                  <span className="font-mono text-xs text-slate-500" title="非每日型任务，需在配置文件中修改">
+                    {t.spec}
+                  </span>
+                )}
+              </div>
+            ))}
+            <Button type="submit" className="w-full">
+              保存定时任务时间
             </Button>
           </form>
         </Card>
