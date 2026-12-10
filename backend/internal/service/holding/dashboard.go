@@ -3,6 +3,7 @@ package holding
 import (
 	"context"
 	"sort"
+	"strconv"
 	"time"
 
 	"fundapp/internal/model"
@@ -359,14 +360,21 @@ type CategoryTrends struct {
 }
 
 // DashboardCategoryTrends 四类分组趋势（每日收益/累计收益/市值），供分组图表与分布图表使用。
+// 某只基金在某一日缺少净值数据时，沿用其上一个有效净值日的市值与累计收益（前值结转），
+// 当日收益记 0；避免该基金在净值未同步日被整只丢弃导致分组/汇总数值断崖或归零。
 func (s *Service) DashboardCategoryTrends(ctx context.Context, days int) (*CategoryTrends, error) {
 	var funds []model.Fund
 	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
 		return nil, err
 	}
-	// date -> category -> 聚合
-	byDate := map[string]map[string]*CategoryTrendValue{}
-	totalByDate := map[string]*CategoryTrendValue{}
+
+	// 每只基金序列 + 组合日期轴（并集）
+	type fundSeries struct {
+		cat    string
+		series []DailyIncomePoint
+	}
+	fs := make([]fundSeries, 0, len(funds))
+	dateSet := map[string]struct{}{}
 	for _, f := range funds {
 		series, err := s.fundDailySeries(ctx, f)
 		if err != nil {
@@ -375,40 +383,68 @@ func (s *Service) DashboardCategoryTrends(ctx context.Context, days int) (*Categ
 		if len(series) == 0 {
 			continue
 		}
-		cat := f.UserCategory
+		fs = append(fs, fundSeries{cat: f.UserCategory, series: series})
 		for _, pt := range series {
-			m := byDate[pt.Date]
-			if m == nil {
-				m = map[string]*CategoryTrendValue{}
-				byDate[pt.Date] = m
-			}
-			agg := m[cat]
-			if agg == nil {
-				agg = &CategoryTrendValue{}
-				m[cat] = agg
-			}
-			agg.Value = mustDec(agg.Value).Add(pt.Value).String()
-			agg.Income = mustDec(agg.Income).Add(pt.Income).String()
-			agg.CumIncome = mustDec(agg.CumIncome).Add(pt.CumIncome).String()
-
-			tot := totalByDate[pt.Date]
-			if tot == nil {
-				tot = &CategoryTrendValue{}
-				totalByDate[pt.Date] = tot
-			}
-			tot.Value = mustDec(tot.Value).Add(pt.Value).String()
-			tot.Income = mustDec(tot.Income).Add(pt.Income).String()
-			tot.CumIncome = mustDec(tot.CumIncome).Add(pt.CumIncome).String()
+			dateSet[pt.Date] = struct{}{}
 		}
 	}
-	dates := make([]string, 0, len(byDate))
-	for d := range byDate {
+	dates := make([]string, 0, len(dateSet))
+	for d := range dateSet {
 		dates = append(dates, d)
 	}
 	sort.Strings(dates)
+
+	// 每只基金在日期轴上的游标与最近有效数据点（前值结转）
+	cursor := make([]int, len(fs))
+	lastPt := make([]DailyIncomePoint, len(fs))
+	hasLast := make([]bool, len(fs))
+
+	byDate := map[string]map[string]*CategoryTrendValue{}
+	totalByDate := map[string]*CategoryTrendValue{}
+	for _, d := range dates {
+		for i, f := range fs {
+			for cursor[i] < len(f.series) && f.series[cursor[i]].Date <= d {
+				lastPt[i] = f.series[cursor[i]]
+				hasLast[i] = true
+				cursor[i]++
+			}
+			if !hasLast[i] {
+				continue // 该基金当日尚无持仓数据
+			}
+			pt := lastPt[i]
+			m := byDate[d]
+			if m == nil {
+				m = map[string]*CategoryTrendValue{}
+				byDate[d] = m
+			}
+			agg := m[f.cat]
+			if agg == nil {
+				agg = &CategoryTrendValue{}
+				m[f.cat] = agg
+			}
+			agg.Value = mustDec(agg.Value).Add(pt.Value).String()
+			agg.CumIncome = mustDec(agg.CumIncome).Add(pt.CumIncome).String()
+			if pt.Date == d {
+				agg.Income = mustDec(agg.Income).Add(pt.Income).String() // 仅当日确有净值时计当日收益
+			}
+
+			tot := totalByDate[d]
+			if tot == nil {
+				tot = &CategoryTrendValue{}
+				totalByDate[d] = tot
+			}
+			tot.Value = mustDec(tot.Value).Add(pt.Value).String()
+			tot.CumIncome = mustDec(tot.CumIncome).Add(pt.CumIncome).String()
+			if pt.Date == d {
+				tot.Income = mustDec(tot.Income).Add(pt.Income).String()
+			}
+		}
+	}
+
 	if days > 0 && len(dates) > days {
 		dates = dates[len(dates)-days:]
 	}
+
 	// 收集出现过的分类（按固定顺序）
 	catSet := map[string]bool{}
 	for _, d := range dates {
@@ -444,6 +480,90 @@ func (s *Service) DashboardCategoryTrends(ctx context.Context, days int) (*Categ
 	}
 	return out, nil
 }
+
+// FundTrends 每只基金趋势：按基金汇总的每日市值/收益序列。
+type FundTrends struct {
+	Dates []string                        `json:"dates"`
+	Funds map[string][]CategoryTrendValue `json:"funds"` // key: fund_id（十进制字符串），与 Dates 对齐
+}
+
+// DashboardFundTrends 每只基金的每日收益/累计收益/市值序列，供收益趋势（每只基金）图表使用。
+// 缺失净值日沿用上一有效净值日的市值与累计收益（前值结转），当日收益记 0。
+func (s *Service) DashboardFundTrends(ctx context.Context, days int) (*FundTrends, error) {
+	var funds []model.Fund
+	if err := s.db.WithContext(ctx).Order("fund_code").Find(&funds).Error; err != nil {
+		return nil, err
+	}
+
+	type fundSeries struct {
+		id     uint
+		series []DailyIncomePoint
+	}
+	fs := make([]fundSeries, 0, len(funds))
+	dateSet := map[string]struct{}{}
+	for _, f := range funds {
+		series, err := s.fundDailySeries(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		if len(series) == 0 {
+			continue
+		}
+		fs = append(fs, fundSeries{id: f.ID, series: series})
+		for _, pt := range series {
+			dateSet[pt.Date] = struct{}{}
+		}
+	}
+	dates := make([]string, 0, len(dateSet))
+	for d := range dateSet {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+
+	cursor := make([]int, len(fs))
+	lastPt := make([]DailyIncomePoint, len(fs))
+	hasLast := make([]bool, len(fs))
+
+	result := map[string][]CategoryTrendValue{}
+	for _, f := range fs {
+		result[strconv.FormatUint(uint64(f.id), 10)] = make([]CategoryTrendValue, len(dates))
+	}
+
+	for di, d := range dates {
+		for i, f := range fs {
+			for cursor[i] < len(f.series) && f.series[cursor[i]].Date <= d {
+				lastPt[i] = f.series[cursor[i]]
+				hasLast[i] = true
+				cursor[i]++
+			}
+			if !hasLast[i] {
+				continue
+			}
+			key := strconv.FormatUint(uint64(f.id), 10)
+			arr := result[key]
+			pt := lastPt[i]
+			arr[di].Value = pt.Value.String()
+			arr[di].CumIncome = pt.CumIncome.String()
+			if pt.Date == d {
+				arr[di].Income = pt.Income.String()
+			} else {
+				arr[di].Income = "0"
+			}
+			result[key] = arr
+		}
+	}
+
+	if days > 0 && len(dates) > days {
+		cut := len(dates) - days
+		dates = dates[cut:]
+		for key, arr := range result {
+			result[key] = arr[cut:]
+		}
+	}
+
+	return &FundTrends{Dates: dates, Funds: result}, nil
+}
+
 
 // AllocationItem 基金配置比例（按用户分类汇总）。
 type AllocationItem struct {

@@ -103,6 +103,11 @@ export interface CategoryTrends {
   total: CategoryTrendValue[];
 }
 
+export interface FundTrends {
+  dates: string[];
+  funds: Record<string, CategoryTrendValue[]>;
+}
+
 export interface FundNav {
   id: number;
   fund_id: number;

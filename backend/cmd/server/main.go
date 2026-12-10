@@ -138,6 +138,7 @@ func main() {
 		protected.GET("/dashboard/trends", holdH.DashboardTrends)
 		protected.GET("/dashboard/allocation", holdH.DashboardAllocation)
 		protected.GET("/dashboard/category-trends", holdH.DashboardCategoryTrends)
+		protected.GET("/dashboard/fund-trends", holdH.DashboardFundTrends)
 
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)

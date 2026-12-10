@@ -7,6 +7,7 @@ import {
   CATEGORY_LABELS,
   CategoryTrends,
   DashboardSummary,
+  FundTrends,
   Holding,
   Transaction,
   TX_STATUS_LABELS,
@@ -23,6 +24,11 @@ const CATEGORY_COLORS: Record<string, string> = {
   stock: "#dc2626",
 };
 
+const FUND_COLORS = [
+  "#2563eb", "#16a34a", "#dc2626", "#f59e0b", "#7c3aed",
+  "#0891b2", "#db2777", "#65a30d", "#ea580c", "#64748b",
+];
+
 type GroupMode = "daily" | "cum" | "value";
 
 export default function DashboardPage() {
@@ -33,6 +39,8 @@ export default function DashboardPage() {
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [recentTx, setRecentTx] = useState<Transaction[]>([]);
   const [groupMode, setGroupMode] = useState<GroupMode>("daily");
+  const [fundTrends, setFundTrends] = useState<FundTrends | null>(null);
+  const [fundMode, setFundMode] = useState<GroupMode>("cum");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -40,12 +48,13 @@ export default function DashboardPage() {
   }, []);
 
   async function loadAll() {
-    const [s, t, ct, a, h, tx] = await Promise.all([
+    const [s, t, ct, ft, a, h, tx] = await Promise.all([
       api.get<DashboardSummary>("/api/dashboard/summary"),
       api.get<{ date: string; total_value: string; income: string; cum_income: string }[]>(
         "/api/dashboard/trends?days=120"
       ),
       api.get<CategoryTrends>("/api/dashboard/category-trends?days=120"),
+      api.get<FundTrends>("/api/dashboard/fund-trends?days=120"),
       api.get<AllocationItem[]>("/api/dashboard/allocation"),
       api.get<Holding[]>("/api/holdings"),
       api.get<Transaction[]>("/api/transactions"),
@@ -53,6 +62,7 @@ export default function DashboardPage() {
     setSummary(s);
     setTrends(t);
     setCatTrends(ct);
+    setFundTrends(ft);
     setAllocation(a);
     setHoldings(h.filter((x) => Number(x.shares) > 0 || Number(x.realized_income) !== 0));
     setRecentTx(tx.slice(0, 8));
@@ -102,6 +112,31 @@ export default function DashboardPage() {
     return series;
   };
 
+  const fundLabel = (id: string) => {
+    const h = holdings.find((x) => String(x.fund_id) === id);
+    return h ? h.user_alias || h.fund_name : id;
+  };
+
+  // 每只基金趋势：每日收益 / 累计收益 / 金额
+  const fundSeries = () => {
+    if (!fundTrends) return [];
+    const pick = (v: { value: string; income: string; cum_income: string } | undefined) => {
+      if (!v) return null;
+      if (fundMode === "daily") return Number(v.income);
+      if (fundMode === "cum") return Number(v.cum_income);
+      return Number(v.value);
+    };
+    const series: LineSeriesOption[] = Object.keys(fundTrends.funds).map((id, idx) => ({
+      name: fundLabel(id),
+      type: "line" as const,
+      data: fundTrends.funds[id].map(pick),
+      showSymbol: false,
+      connectNulls: true,
+      itemStyle: { color: FUND_COLORS[idx % FUND_COLORS.length] },
+    }));
+    return series;
+  };
+
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">总览</h1>
@@ -140,21 +175,38 @@ export default function DashboardPage() {
   />
         </Card>
         <Card>
-  <h3 className="mb-2 text-sm font-medium">收益趋势（累计）</h3>
+  <div className="mb-2 flex items-center justify-between">
+    <h3 className="text-sm font-medium">收益趋势（每只基金）</h3>
+    <div className="flex gap-1 text-xs">
+      {(
+        [
+          ["daily", "每日收益"],
+          ["cum", "累计收益"],
+          ["value", "金额"],
+        ] as [GroupMode, string][]
+      ).map(([m, label]) => (
+        <button
+          key={m}
+          onClick={() => setFundMode(m)}
+          className={`rounded px-2 py-1 ${
+            fundMode === m
+              ? "bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900"
+              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  </div>
   <Chart
     option={{
       tooltip: { trigger: "axis" },
-      xAxis: { type: "category", data: trends.map((t) => t.date) },
+      legend: { top: 0 },
+      xAxis: { type: "category", data: fundTrends?.dates ?? [] },
       yAxis: { type: "value", scale: true },
-      grid: { left: 60, right: 20, top: 20, bottom: 30 },
-      series: [
-        {
-          type: "line",
-          data: trends.map((t) => Number(t.cum_income)),
-          showSymbol: false,
-          itemStyle: { color: "#dc2626" },
-        },
-      ],
+      grid: { left: 60, right: 20, top: 30, bottom: 30 },
+      series: fundSeries(),
     }}
   />
         </Card>
@@ -286,7 +338,10 @@ export default function DashboardPage() {
                       {h.user_alias || h.fund_name}
                     </Link>
                   </td>
-                  <td className="text-right">{h.is_money_fund ? "1.0000" : fmtNav(h.latest_nav)}</td>
+                  <td className="text-right">
+                    {h.is_money_fund ? "1.0000" : fmtNav(h.latest_nav)}
+                    <div className="text-xs text-slate-400">{h.latest_nav_date}</div>
+                  </td>
                   <td className="text-right">{fmtMoney(h.market_value)}</td>
                   <td
                     className={`text-right ${
