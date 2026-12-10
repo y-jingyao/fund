@@ -144,10 +144,6 @@ func main() {
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
 		protected.POST("/sync/run", syncH.Run)
-
-		settingsH := handler.NewSettingsHandler(gdb)
-		protected.GET("/settings/dashboard", settingsH.GetDashboard)
-		protected.PUT("/settings/dashboard", settingsH.UpdateDashboard)
 	}
 
 	// 前端静态文件托管（SPA 路由回退到 index.html）

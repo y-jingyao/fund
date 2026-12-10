@@ -474,7 +474,7 @@ func (s *Service) DashboardAllocation(ctx context.Context) ([]AllocationItem, er
 		if !total.IsZero() {
 			pct = v.Div(total).Mul(decimal.NewFromInt(100))
 		}
-		out = append(out, AllocationItem{Category: cat, Value: v.String(), Percent: pct.Round(2).String()})
+		out = append(out, AllocationItem{Category: cat, Value: v.String(), Percent: pct.Round(4).String()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Category < out[j].Category })
 	return out, nil
