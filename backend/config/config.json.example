@@ -5,10 +5,10 @@
   "session_ttl_hours": 168,
   "secure_cookie": false,
   "http_timeout_seconds": 20,
-  "nav_sync_cron": "0 20 * * 1-5",
+  "nav_sync_cron": "0 21 * * *",
   "info_sync_cron": "30 3 * * *",
   "missing_cron": "0 6 * * *",
-  "dividend_cron": "20 20 * * 1-5",
+  "dividend_cron": "30 21 * * *",
   "calendar_cron": "30 8 * * *",
   "backup_cron": "0 16 * * *",
   "backup_keep_num": 7

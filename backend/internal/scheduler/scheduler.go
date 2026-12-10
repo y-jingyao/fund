@@ -4,6 +4,7 @@ package scheduler
 import (
 	"context"
 	"log"
+	"time"
 
 	"fundapp/internal/config"
 	syncsvc "fundapp/internal/service/sync"
@@ -17,8 +18,14 @@ type Scheduler struct {
 }
 
 // New 创建调度器并注册任务（cron 表达式为空则跳过该任务）。
+// cron 按 cfg.TimeZone（默认 Asia/Shanghai，北京时间）触发，不受服务器系统时区影响。
 func New(cfg config.Config, syncSvc *syncsvc.Service) *Scheduler {
-	c := cron.New()
+	loc, err := time.LoadLocation(cfg.TimeZone)
+	if err != nil {
+		log.Printf("scheduler: invalid timezone %q, fallback to local: %v", cfg.TimeZone, err)
+		loc = time.Local
+	}
+	c := cron.New(cron.WithLocation(loc))
 	register := func(spec string, name string, job func()) {
 		if spec == "" {
 			return

@@ -61,12 +61,14 @@ cp -r dist ../backend/web   # 交给后端托管（生产单进程部署）
 | secure_cookie | FUN_SECURE_COOKIE | false | HTTPS 下置 true |
 | — | FUN_ADMIN_USERNAME | — | 初始管理员账号（仅首次） |
 | — | FUN_ADMIN_PASSWORD | — | 初始管理员密码（仅首次） |
-| nav_sync_cron | — | 0 20 * * 1-5 | 净值同步（工作日晚） |
+| nav_sync_cron | — | 0 21 * * * | 净值同步（每日 21:00） |
 | calendar_cron | — | 30 8 * * * | 交易日历同步 |
 | info_sync_cron | — | 30 3 * * * | 基金资料更新 |
 | missing_cron | — | 0 6 * * * | 净值缺失检查 |
-| dividend_cron | — | 20 20 * * 1-5 | 分红同步（工作日晚） |
+| dividend_cron | — | 30 21 * * * | 分红同步（每日 21:30） |
 | backup_cron | — | 0 16 * * * | 数据库备份（保留 7 份于 data/backups） |
+
+定时任务一律按 `timezone`（默认 Asia/Shanghai，北京时间）触发，与服务器系统时区无关。
 
 ## 数据源说明（已实测，主备冗余）
 

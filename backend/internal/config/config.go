@@ -46,10 +46,10 @@ func Default() Config {
 		SessionTTLHours:    168, // 7 天
 		SecureCookie:       false,
 		HTTPTimeoutSeconds: 20,
-		NavSyncCron:        "0 20 * * 1-5", // 交易日晚上 20:00
+		NavSyncCron:        "0 21 * * *",   // 每日 21:00（北京时间）
 		InfoSyncCron:       "30 3 * * *",   // 每日 03:30
 		MissingCron:        "0 6 * * *",    // 每日 06:00
-		DividendCron:       "20 20 * * 1-5", // 工作日 20:20
+		DividendCron:       "30 21 * * *",  // 每日 21:30（北京时间）
 		CalendarCron:       "30 8 * * *",   // 每日 08:30 自动同步交易日历
 		BackupCron:         "0 16 * * *",   // 每日 16:00
 		BackupKeepNum:      7,
