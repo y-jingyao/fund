@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"fundapp/internal/config"
-	funddb "fundapp/internal/db"
 	"fundapp/internal/datasource/eastmoney"
+	funddb "fundapp/internal/db"
 	"fundapp/internal/model"
 	"fundapp/internal/service/holding"
 	"fundapp/internal/service/tradecal"
@@ -23,13 +23,13 @@ import (
 )
 
 type Service struct {
-	db     *gorm.DB
-	em     *eastmoney.Client
-	hold   *holding.Service
-	txsvc  *transaction.Service
-	cal    *tradecal.Calendar
-	cfg    config.Config
-	loc    *time.Location
+	db    *gorm.DB
+	em    *eastmoney.Client
+	hold  *holding.Service
+	txsvc *transaction.Service
+	cal   *tradecal.Calendar
+	cfg   config.Config
+	loc   *time.Location
 }
 
 func New(db *gorm.DB, em *eastmoney.Client, hold *holding.Service, txsvc *transaction.Service,
@@ -207,19 +207,65 @@ func (s *Service) earliestNeededDate(ctx context.Context, fundID uint) (string, 
 	return earliest, nil
 }
 
+// fundLabel 日志中的基金标识：别名或名称（代码）。
+func fundLabel(f model.Fund) string {
+	name := f.FundName
+	if f.UserAlias != "" {
+		name = f.UserAlias
+	}
+	return fmt.Sprintf("%s(%s)", name, f.FundCode)
+}
+
+// latestNavDate 基金当前数据库中的最新净值日期，无数据返回空串。
+func (s *Service) latestNavDate(ctx context.Context, fundID uint) string {
+	var nav model.FundNav
+	err := s.db.WithContext(ctx).Where("fund_id = ?", fundID).Order("nav_date DESC").First(&nav).Error
+	if err != nil {
+		return ""
+	}
+	return nav.NavDate
+}
+
 // SyncAllNavs 同步全部需要更新的基金净值。单只失败不影响其他基金。
+// 日志明细：成功/失败数量，每只基金（成功或失败）同步到的净值日期。
 func (s *Service) SyncAllNavs(ctx context.Context) {
 	funds, err := s.fundsNeedingSync(ctx)
 	if err != nil {
 		s.setStatus(ctx, model.SyncKeyGlobalError, err, "")
 		return
 	}
+	if len(funds) == 0 {
+		s.setStatus(ctx, model.SyncKeyGlobalLast, nil, "净值同步完成：当前没有需要同步的基金（无持仓且无待确认交易）")
+		return
+	}
+	var okParts, failParts []string
 	for _, f := range funds {
-		_ = s.SyncFundNav(ctx, f.ID) // 错误已记录到单只基金状态
+		serr := s.SyncFundNav(ctx, f.ID)
+		date := s.latestNavDate(ctx, f.ID)
+		dateTxt := date
+		if dateTxt == "" {
+			dateTxt = "无净值"
+		}
+		if serr != nil {
+			failParts = append(failParts, fmt.Sprintf("%s 同步至 %s（%v）", fundLabel(f), dateTxt, serr))
+		} else {
+			okParts = append(okParts, fmt.Sprintf("%s 至 %s", fundLabel(f), dateTxt))
+		}
 	}
 	// 自动确认到期的 processing 交易
-	_, _ = s.txsvc.AutoConfirm(ctx, today(s.loc))
-	s.setStatus(ctx, model.SyncKeyGlobalLast, nil, fmt.Sprintf("全部基金净值同步完成：共 %d 只", len(funds)))
+	confirmed, _ := s.txsvc.AutoConfirm(ctx, today(s.loc))
+	msg := fmt.Sprintf("净值同步完成：成功 %d 只，失败 %d 只", len(okParts), len(failParts))
+	if len(okParts) > 0 {
+		msg += "。成功：" + strings.Join(okParts, "、")
+	}
+	if len(failParts) > 0 {
+		msg += "。失败：" + strings.Join(failParts, "、")
+		msg = "部分失败：" + msg
+	}
+	if confirmed > 0 {
+		msg += fmt.Sprintf("。自动确认到期交易 %d 笔", confirmed)
+	}
+	s.setStatus(ctx, model.SyncKeyGlobalLast, nil, msg)
 }
 
 // fundsNeedingSync 筛选需要同步的基金：有持仓或有待确认交易 => 每日；其余 => 每周日（降低频率）。
@@ -299,34 +345,80 @@ func (s *Service) SyncAllDividends(ctx context.Context) {
 	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
 		return
 	}
+	var failParts []string
+	okCount := 0
 	for _, f := range funds {
-		_ = s.SyncDividends(ctx, f.ID)
+		if err := s.SyncDividends(ctx, f.ID); err != nil {
+			failParts = append(failParts, fmt.Sprintf("%s（%v）", fundLabel(f), err))
+		} else {
+			okCount++
+		}
 	}
-	s.setStatus(ctx, "sync:dividend:last", nil, fmt.Sprintf("分红同步完成：共 %d 只基金", len(funds)))
+	msg := fmt.Sprintf("分红同步完成：成功 %d 只，失败 %d 只", okCount, len(failParts))
+	if len(failParts) > 0 {
+		msg = "部分失败：" + msg + "。失败：" + strings.Join(failParts, "、")
+	}
+	s.setStatus(ctx, "sync:dividend:last", nil, msg)
 }
 
-// CheckMissingNavs 检查持仓/交易所需净值缺失（仅记录状态，不伪造数据）。
+// CheckMissingNavs 检查持仓/待确认交易所需净值缺失（仅记录状态，不伪造数据）。
+// 日志明细：基准交易日、哪些基金净值未更新到基准日（最新到几号）、待确认交易 T 日净值缺失。
 func (s *Service) CheckMissingNavs(ctx context.Context) {
+	td := today(s.loc)
+	baseDay := s.cal.TradingDayAtOrBefore(td)
+	if baseDay == "" {
+		baseDay = td
+	}
 	var funds []model.Fund
 	if err := s.db.WithContext(ctx).Where("status = ?", model.FundStatusActive).Find(&funds).Error; err != nil {
 		return
 	}
-	var missing []string
+	// 1) 有持仓或有待确认交易的基金：最新净值是否已更新到基准交易日
+	checked := 0
+	var stale []string
 	for _, f := range funds {
-		// 待确认交易的 T 日净值缺失
+		var openTx int64
+		s.db.WithContext(ctx).Model(&model.Transaction{}).
+			Where("fund_id = ? AND deleted_at IS NULL AND status IN ?", f.ID,
+				[]string{model.TxStatusPending, model.TxStatusProcessing}).Count(&openTx)
+		hasHolding := false
+		if p, err := s.hold.Position(ctx, f.ID); err == nil && p.Shares.IsPositive() {
+			hasHolding = true
+		}
+		if !hasHolding && openTx == 0 {
+			continue // 无持仓无待确认交易，不参与每日检查
+		}
+		checked++
+		latest := s.latestNavDate(ctx, f.ID)
+		if latest == "" {
+			stale = append(stale, fmt.Sprintf("%s 无净值数据", fundLabel(f)))
+		} else if latest < baseDay {
+			stale = append(stale, fmt.Sprintf("%s 最新至 %s（缺 %s）", fundLabel(f), latest, baseDay))
+		}
+	}
+	// 2) 待确认（pending）交易的 T 日净值缺失
+	var txMissing []string
+	for _, f := range funds {
 		var txs []model.Transaction
 		s.db.WithContext(ctx).Where("fund_id = ? AND deleted_at IS NULL AND status = ?", f.ID, model.TxStatusPending).
 			Find(&txs)
 		for _, tx := range txs {
 			_, ok, _ := s.hold.OfficialNavAt(ctx, f.ID, tx.TradeDate)
 			if !ok {
-				missing = append(missing, fmt.Sprintf("%s(%s) T日 %s 净值缺失", f.FundName, f.FundCode, tx.TradeDate))
+				txMissing = append(txMissing, fmt.Sprintf("%s T日 %s", fundLabel(f), tx.TradeDate))
 			}
 		}
 	}
-	msg := strings.Join(missing, "；")
-	if msg == "" {
-		msg = "净值完整，无缺失"
+	msg := fmt.Sprintf("净值缺失检查（基准交易日 %s，检查 %d 只）：", baseDay, checked)
+	if len(stale) == 0 {
+		msg += "所有基金净值已更新至基准日"
+	} else {
+		msg += fmt.Sprintf("净值未更新 %d 只：%s", len(stale), strings.Join(stale, "、"))
+	}
+	if len(txMissing) > 0 {
+		msg += "；待确认交易 T 日净值缺失：" + strings.Join(txMissing, "、")
+	} else {
+		msg += "；待确认交易 T 日净值无缺失"
 	}
 	s.setStatus(ctx, "sync:missing:last", nil, msg)
 }
@@ -337,10 +429,17 @@ func (s *Service) RefreshProfiles(ctx context.Context) {
 	if err := s.db.WithContext(ctx).Find(&funds).Error; err != nil {
 		return
 	}
+	updated := 0
+	var failParts []string
 	for i := range funds {
 		f := &funds[i]
 		profile, err := s.em.FetchFundProfile(ctx, f.FundCode)
 		if err != nil || profile == nil {
+			if err != nil {
+				failParts = append(failParts, fmt.Sprintf("%s（%v）", fundLabel(*f), err))
+			} else {
+				failParts = append(failParts, fmt.Sprintf("%s（无返回数据）", fundLabel(*f)))
+			}
 			continue
 		}
 		changed := false
@@ -370,9 +469,14 @@ func (s *Service) RefreshProfiles(ctx context.Context) {
 		}
 		if changed {
 			s.db.WithContext(ctx).Save(f)
+			updated++
 		}
 	}
-	s.setStatus(ctx, "sync:profile:last", nil, fmt.Sprintf("基金资料更新完成：共 %d 只", len(funds)))
+	msg := fmt.Sprintf("基金资料更新完成：共 %d 只，更新 %d 只，失败 %d 只", len(funds), updated, len(failParts))
+	if len(failParts) > 0 {
+		msg = "部分失败：" + msg + "。失败：" + strings.Join(failParts, "、")
+	}
+	s.setStatus(ctx, "sync:profile:last", nil, msg)
 }
 
 // Backup 数据库备份（VACUUM INTO 一致快照），保留最近 N 份。
@@ -384,6 +488,7 @@ func (s *Service) Backup(ctx context.Context) error {
 	dest := filepath.Join(dir, fmt.Sprintf("fund-%s.db", time.Now().In(s.loc).Format("20060102-150405")))
 	_ = os.Remove(dest) // VACUUM INTO 要求目标文件不存在
 	if err := funddb.Backup(s.db, dest); err != nil {
+		s.setStatus(ctx, "sync:backup:last", err, "")
 		return err
 	}
 	// 清理旧备份
@@ -398,6 +503,7 @@ func (s *Service) Backup(ctx context.Context) error {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
+	s.setStatus(ctx, "sync:backup:last", nil, fmt.Sprintf("数据库备份完成：%s（保留最近 %d 份）", filepath.Base(dest), s.cfg.BackupKeepNum))
 	return nil
 }
 
@@ -412,7 +518,7 @@ func sortStrings(s []string) {
 }
 
 // 同步状态日志最大长度（防止无限增长占用空间）
-const maxStatusLen = 500
+const maxStatusLen = 2000
 
 func (s *Service) setStatus(ctx context.Context, key string, err error, detail string) {
 	val := detail
