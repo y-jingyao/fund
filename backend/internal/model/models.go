@@ -45,8 +45,8 @@ const (
 	AccuracyPending   = "pending"   // 等待数据
 
 	// 分红方式
-	DividendCash        = "cash"        // 现金分红
-	DividendReinvest    = "reinvest"    // 红利再投资
+	DividendCash          = "cash"     // 现金分红
+	DividendReinvest      = "reinvest" // 红利再投资
 	DividendMethodUnknown = "unknown"
 )
 
@@ -67,24 +67,24 @@ func (d Decimal) Value() string { return d.String() }
 
 // Fund 基金档案（表 funds）。
 type Fund struct {
-	ID            uint      `gorm:"primaryKey" json:"id"`
-	FundCode      string    `gorm:"uniqueIndex;size:10;not null" json:"fund_code"`
-	FundName      string    `gorm:"not null" json:"fund_name"`
-	FundCompany   string    `json:"fund_company"`
-	FundManager   string    `json:"fund_manager"`
-	FundType      string    `json:"fund_type"`      // 官方类型，只读
-	ShareClass    string    `gorm:"size:4" json:"share_class"` // B / C
-	EstablishDate string    `gorm:"size:10" json:"establish_date"` // YYYY-MM-DD
-	Benchmark     string    `json:"benchmark"`
-	UserCategory  string    `gorm:"size:16;not null;default:'hybrid'" json:"user_category"` // money/bond/hybrid/stock
-	UserAlias     string    `json:"user_alias"`
-	Remark        string    `json:"remark"`
-	DividendMethod string   `gorm:"size:16;not null;default:'cash'" json:"dividend_method"` // cash / reinvest（用户选择的分红方式）
-	SpecialRule   bool      `gorm:"not null;default:false" json:"special_rule"` // 货币/QDII 等特殊规则待处理
-	Status        string    `gorm:"size:16;not null;default:'active'" json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	DeletedAt     *time.Time `gorm:"index" json:"-"` // 归档使用 Status；DeletedAt 仅防误删
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	FundCode       string     `gorm:"uniqueIndex;size:10;not null" json:"fund_code"`
+	FundName       string     `gorm:"not null" json:"fund_name"`
+	FundCompany    string     `json:"fund_company"`
+	FundManager    string     `json:"fund_manager"`
+	FundType       string     `json:"fund_type"`                     // 官方类型，只读
+	ShareClass     string     `gorm:"size:4" json:"share_class"`     // B / C
+	EstablishDate  string     `gorm:"size:10" json:"establish_date"` // YYYY-MM-DD
+	Benchmark      string     `json:"benchmark"`
+	UserCategory   string     `gorm:"size:16;not null;default:'hybrid'" json:"user_category"` // money/bond/hybrid/stock
+	UserAlias      string     `json:"user_alias"`
+	Remark         string     `json:"remark"`
+	DividendMethod string     `gorm:"size:16;not null;default:'cash'" json:"dividend_method"` // cash / reinvest（用户选择的分红方式）
+	SpecialRule    bool       `gorm:"not null;default:false" json:"special_rule"`             // 货币/QDII 等特殊规则待处理
+	Status         string     `gorm:"size:16;not null;default:'active'" json:"status"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	DeletedAt      *time.Time `gorm:"index" json:"-"` // 归档使用 Status；DeletedAt 仅防误删
 }
 
 // FundNav 基金净值（表 fund_navs）。金额字段 TEXT 存储保证精度。
@@ -112,28 +112,28 @@ func (f Fund) IsMoneyFund() bool {
 
 // Transaction 交易记录（表 transactions）。
 type Transaction struct {
-	ID                 uint       `gorm:"primaryKey" json:"id"`
-	FundID             uint       `gorm:"not null;index" json:"fund_id"`
-	Direction          string     `gorm:"size:8;not null" json:"direction"` // buy / sell
-	ApplicationTime    time.Time  `gorm:"not null" json:"application_time"`
-	TradeDate          string     `gorm:"size:10;not null" json:"trade_date"` // T 日
-	NavDate            string     `gorm:"size:10" json:"nav_date"`            // 实际使用净值日期（通常=T日）
-	ExpectedConfirmDate string    `gorm:"size:10" json:"expected_confirm_date"`
-	ActualConfirmDate  string     `gorm:"size:10" json:"actual_confirm_date"`
-	IncomeStartDate    string     `gorm:"size:10" json:"income_start_date"` // 收益起算日（=确认日）
-	ApplicationAmount  string     `json:"application_amount"` // 买入金额（含申购费，总投入）
-	RedemptionShares   string     `json:"redemption_shares"`  // 卖出份额
-	FeeAmount          string     `json:"fee_amount"`         // 手动填写的申购费/赎回费（金额）
-	ConfirmedNav       string     `json:"confirmed_nav"`      // 确认的 T 日净值
-	EstimatedShares    string     `json:"estimated_shares"`   // 预计份额（买入）或预计金额（卖出存 ConfirmedAmount）
-	ConfirmedShares    string     `json:"confirmed_shares"`
-	ConfirmedAmount    string     `json:"confirmed_amount"`   // 卖出确认金额
-	Status             string     `gorm:"size:16;not null;default:'pending'" json:"status"`
-	DataAccuracy       string     `gorm:"size:16;not null;default:'pending'" json:"data_accuracy"`
-	Remark             string     `json:"remark"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
-	DeletedAt          *time.Time `gorm:"index" json:"-"`
+	ID                  uint       `gorm:"primaryKey" json:"id"`
+	FundID              uint       `gorm:"not null;index" json:"fund_id"`
+	Direction           string     `gorm:"size:8;not null" json:"direction"` // buy / sell
+	ApplicationTime     time.Time  `gorm:"not null" json:"application_time"`
+	TradeDate           string     `gorm:"size:10;not null" json:"trade_date"` // T 日
+	NavDate             string     `gorm:"size:10" json:"nav_date"`            // 实际使用净值日期（通常=T日）
+	ExpectedConfirmDate string     `gorm:"size:10" json:"expected_confirm_date"`
+	ActualConfirmDate   string     `gorm:"size:10" json:"actual_confirm_date"`
+	IncomeStartDate     string     `gorm:"size:10" json:"income_start_date"` // 收益起算日（=确认日）
+	ApplicationAmount   string     `json:"application_amount"`               // 买入金额（含申购费，总投入）
+	RedemptionShares    string     `json:"redemption_shares"`                // 卖出份额
+	FeeAmount           string     `json:"fee_amount"`                       // 手动填写的申购费/赎回费（金额）
+	ConfirmedNav        string     `json:"confirmed_nav"`                    // 确认的 T 日净值
+	EstimatedShares     string     `json:"estimated_shares"`                 // 预计份额（买入）或预计金额（卖出存 ConfirmedAmount）
+	ConfirmedShares     string     `json:"confirmed_shares"`
+	ConfirmedAmount     string     `json:"confirmed_amount"` // 卖出确认金额
+	Status              string     `gorm:"size:16;not null;default:'pending'" json:"status"`
+	DataAccuracy        string     `gorm:"size:16;not null;default:'pending'" json:"data_accuracy"`
+	Remark              string     `json:"remark"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+	DeletedAt           *time.Time `gorm:"index" json:"-"`
 }
 
 // OpeningBalance 初始持仓（表 opening_balances）。
@@ -154,9 +154,9 @@ type FundDividend struct {
 	ID               uint      `gorm:"primaryKey" json:"id"`
 	FundID           uint      `gorm:"not null;uniqueIndex:idx_dividend_unique" json:"fund_id"`
 	RecordDate       string    `gorm:"size:10;not null;uniqueIndex:idx_dividend_unique" json:"record_date"` // 权益登记日
-	ExDate           string    `gorm:"size:10" json:"ex_date"`      // 除息日
-	PaymentDate      string    `gorm:"size:10" json:"payment_date"` // 发放日
-	DividendPerShare string    `gorm:"not null" json:"dividend_per_share"` // 每份分红
+	ExDate           string    `gorm:"size:10" json:"ex_date"`                                              // 除息日
+	PaymentDate      string    `gorm:"size:10" json:"payment_date"`                                         // 发放日
+	DividendPerShare string    `gorm:"not null" json:"dividend_per_share"`                                  // 每份分红
 	DividendMethod   string    `gorm:"size:16;not null;default:'cash'" json:"dividend_method"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
@@ -201,3 +201,12 @@ const (
 	SyncKeyGlobalError   = "sync:global:error"
 	SyncKeyCalendarRange = "calendar:range"
 )
+
+// SyncLog 同步任务执行日志（表 sync_logs）。每次执行追加一条，保留最近若干条供同步页查看历史。
+type SyncLog struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Task      string    `gorm:"size:32;not null;index" json:"task"` // nav / dividend / profile / calendar / missing / backup
+	Message   string    `gorm:"not null" json:"message"`
+	Failed    bool      `gorm:"not null;default:false" json:"failed"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}

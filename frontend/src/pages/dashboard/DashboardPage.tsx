@@ -7,6 +7,7 @@ import {
   CATEGORY_LABELS,
   CategoryTrends,
   DashboardSummary,
+  Fund,
   FundTrends,
   Holding,
   Transaction,
@@ -37,6 +38,7 @@ export default function DashboardPage() {
   const [catTrends, setCatTrends] = useState<CategoryTrends | null>(null);
   const [allocation, setAllocation] = useState<AllocationItem[]>([]);
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [allFunds, setAllFunds] = useState<Fund[]>([]);
   const [recentTx, setRecentTx] = useState<Transaction[]>([]);
   const [groupMode, setGroupMode] = useState<GroupMode>("daily");
   const [fundTrends, setFundTrends] = useState<FundTrends | null>(null);
@@ -48,7 +50,7 @@ export default function DashboardPage() {
   }, []);
 
   async function loadAll() {
-    const [s, t, ct, ft, a, h, tx] = await Promise.all([
+    const [s, t, ct, ft, a, h, tx, fs] = await Promise.all([
       api.get<DashboardSummary>("/api/dashboard/summary"),
       api.get<{ date: string; total_value: string; income: string; cum_income: string }[]>(
         "/api/dashboard/trends?days=120"
@@ -58,6 +60,7 @@ export default function DashboardPage() {
       api.get<AllocationItem[]>("/api/dashboard/allocation"),
       api.get<Holding[]>("/api/holdings"),
       api.get<Transaction[]>("/api/transactions"),
+      api.get<Fund[]>("/api/funds?include_archived=true"),
     ]);
     setSummary(s);
     setTrends(t);
@@ -66,6 +69,7 @@ export default function DashboardPage() {
     setAllocation(a);
     setHoldings(h.filter((x) => Number(x.shares) > 0));
     setRecentTx(tx.slice(0, 8));
+    setAllFunds(fs);
   }
 
   const categories = useMemo(
@@ -96,7 +100,7 @@ export default function DashboardPage() {
   // 分组图表：每日收益 / 累计收益 / 金额
   const groupSeries = () => {
     const pick = (v: { value: string; income: string; cum_income: string } | undefined) => {
-      if (!v) return null;
+      if (!v || (v.value === "" && v.income === "" && v.cum_income === "")) return null;
       if (groupMode === "daily") return Number(v.income);
       if (groupMode === "cum") return Number(v.cum_income);
       return Number(v.value);
@@ -113,15 +117,15 @@ export default function DashboardPage() {
   };
 
   const fundLabel = (id: string) => {
-    const h = holdings.find((x) => String(x.fund_id) === id);
+    const h = allFunds.find((x) => String(x.id) === id) || holdings.find((x) => String(x.fund_id) === id);
     return h ? h.user_alias || h.fund_name : id;
   };
 
-  // 每只基金趋势：每日收益 / 累计收益 / 金额
+  // 每只基金趋势：每日收益 / 累计收益 / 金额（已清仓基金仅在持仓期间有数据，之后为空断开）
   const fundSeries = () => {
     if (!fundTrends) return [];
     const pick = (v: { value: string; income: string; cum_income: string } | undefined) => {
-      if (!v) return null;
+      if (!v || (v.value === "" && v.income === "" && v.cum_income === "")) return null;
       if (fundMode === "daily") return Number(v.income);
       if (fundMode === "cum") return Number(v.cum_income);
       return Number(v.value);
@@ -131,7 +135,7 @@ export default function DashboardPage() {
       type: "line" as const,
       data: fundTrends.funds[id].map(pick),
       showSymbol: false,
-      connectNulls: true,
+      connectNulls: false,
       itemStyle: { color: FUND_COLORS[idx % FUND_COLORS.length] },
     }));
     return series;

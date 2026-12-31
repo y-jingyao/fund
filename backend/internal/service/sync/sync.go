@@ -520,6 +520,84 @@ func sortStrings(s []string) {
 // 同步状态日志最大长度（防止无限增长占用空间）
 const maxStatusLen = 2000
 
+// 同步日志历史保留条数
+const maxSyncLogs = 300
+
+// syncLogTask 将同步状态键映射为日志任务名；返回空串表示不记入日志历史（单只基金状态）。
+func syncLogTask(key string) string {
+	switch key {
+	case model.SyncKeyGlobalLast, model.SyncKeyGlobalError:
+		return "nav"
+	case "sync:dividend:last":
+		return "dividend"
+	case "sync:missing:last":
+		return "missing"
+	case "sync:profile:last":
+		return "profile"
+	case "sync:calendar:last":
+		return "calendar"
+	case "sync:backup:last":
+		return "backup"
+	}
+	return ""
+}
+
+// recordLog 追加一条同步日志（仅保留最近 maxSyncLogs 条）。
+func (s *Service) recordLog(ctx context.Context, task string, failed bool, msg string) {
+	if len(msg) > maxStatusLen {
+		msg = msg[:maxStatusLen] + "…"
+	}
+	s.db.WithContext(ctx).Create(&model.SyncLog{Task: task, Message: msg, Failed: failed})
+	s.db.WithContext(ctx).Exec(
+		"DELETE FROM sync_logs WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT ?)", maxSyncLogs)
+}
+
+// SyncLogItem 同步日志条目（供同步页展示）。
+type SyncLogItem struct {
+	ID        uint      `json:"id"`
+	Task      string    `json:"task"`
+	Message   string    `json:"message"`
+	Failed    bool      `json:"failed"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Logs 返回最近同步日志（按时间倒序）。
+func (s *Service) Logs(ctx context.Context, limit int) ([]SyncLogItem, error) {
+	if limit <= 0 || limit > maxSyncLogs {
+		limit = 100
+	}
+	var rows []model.SyncLog
+	if err := s.db.WithContext(ctx).Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]SyncLogItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SyncLogItem{
+			ID: r.ID, Task: r.Task, Message: r.Message, Failed: r.Failed, CreatedAt: r.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+// SyncFundNavByUser 手动同步单只基金净值并记录日志。
+func (s *Service) SyncFundNavByUser(ctx context.Context, fundID uint) error {
+	var fund model.Fund
+	if err := s.db.WithContext(ctx).First(&fund, fundID).Error; err != nil {
+		return err
+	}
+	err := s.SyncFundNav(ctx, fundID)
+	dateTxt := s.latestNavDate(ctx, fundID)
+	if dateTxt == "" {
+		dateTxt = "无净值"
+	}
+	if err != nil {
+		s.recordLog(ctx, "nav", true, fmt.Sprintf("单只基金净值同步：%s 失败（同步至 %s）：%v", fundLabel(fund), dateTxt, err))
+	} else {
+		s.recordLog(ctx, "nav", false, fmt.Sprintf("单只基金净值同步：%s 成功，同步至 %s", fundLabel(fund), dateTxt))
+	}
+	return err
+}
+
 func (s *Service) setStatus(ctx context.Context, key string, err error, detail string) {
 	val := detail
 	if err != nil {
@@ -532,9 +610,14 @@ func (s *Service) setStatus(ctx context.Context, key string, err error, detail s
 	errFind := s.db.WithContext(ctx).Where("setting_key = ?", key).First(&st).Error
 	if errFind == nil {
 		s.db.WithContext(ctx).Model(&st).Update("setting_value", val)
-		return
+	} else {
+		s.db.WithContext(ctx).Create(&model.AppSetting{SettingKey: key, SettingValue: val})
 	}
-	s.db.WithContext(ctx).Create(&model.AppSetting{SettingKey: key, SettingValue: val})
+	// 追加到日志历史
+	if task := syncLogTask(key); task != "" {
+		failed := err != nil || strings.HasPrefix(val, "失败") || strings.HasPrefix(val, "部分失败")
+		s.recordLog(ctx, task, failed, val)
+	}
 }
 
 // Status 返回同步状态汇总（供同步页面展示）。

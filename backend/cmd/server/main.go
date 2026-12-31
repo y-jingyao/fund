@@ -143,6 +143,7 @@ func main() {
 
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
+		protected.GET("/sync/logs", syncH.Logs)
 		protected.POST("/sync/run", syncH.Run)
 
 		settingsH := handler.NewSettingsHandler(sched)

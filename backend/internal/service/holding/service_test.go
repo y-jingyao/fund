@@ -107,6 +107,55 @@ func TestBuyEventEffectiveAtTradeDate(t *testing.T) {
 	}
 }
 
+// TestFundTrendsTruncatesClearedFund 清仓后基金只在持仓期间显示，清仓及之后的日期不显示数据。
+func TestFundTrendsTruncatesClearedFund(t *testing.T) {
+	db := setupTestDB(t)
+	svc := New(db)
+	ctx := context.Background()
+
+	fund := model.Fund{FundCode: "003096", FundName: "中欧医疗健康混合C", ShareClass: "C", UserCategory: model.CategoryHybrid}
+	if err := db.Create(&fund).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, nav := range []string{"1.25", "1.26", "1.27", "1.28"} {
+		d := []string{"2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"}[i]
+		if err := db.Create(&model.FundNav{FundID: fund.ID, NavDate: d, UnitNav: nav, NavType: model.NavTypeOfficial}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 12-07 买入 800 份，12-09 全部卖出
+	db.Create(&model.Transaction{
+		FundID: fund.ID, Direction: model.DirectionBuy,
+		TradeDate: "2026-12-07", IncomeStartDate: "2026-12-08",
+		ApplicationAmount: "1000", ConfirmedShares: "800",
+		Status: model.TxStatusConfirmed, DataAccuracy: model.AccuracyActual,
+	})
+	db.Create(&model.Transaction{
+		FundID: fund.ID, Direction: model.DirectionSell,
+		TradeDate: "2026-12-09", ConfirmedShares: "800", ConfirmedAmount: "1016",
+		RedemptionShares: "800",
+		Status:           model.TxStatusConfirmed, DataAccuracy: model.AccuracyActual,
+	})
+
+	ft, err := svc.DashboardFundTrends(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "1"
+	arr := ft.Funds[key]
+	if len(arr) != 4 {
+		t.Fatalf("series len %d, dates %v", len(arr), ft.Dates)
+	}
+	// 12-07（持仓）、12-08（持仓）有数据
+	if arr[0].Value != "1000" || arr[1].Value != "1008" {
+		t.Fatalf("held period value: %+v %+v", arr[0], arr[1])
+	}
+	// 12-09（清仓日）及 12-10 不显示
+	if arr[2].Value != "" || arr[3].Value != "" {
+		t.Fatalf("cleared dates should be empty: %+v %+v", arr[2], arr[3])
+	}
+}
+
 // TestSellCostAfterConfirm 回归测试：买入确认后同日卖出，成本按移动加权平均正确分摊。
 func TestSellCostAfterConfirm(t *testing.T) {
 	db := setupTestDB(t)
@@ -129,7 +178,7 @@ func TestSellCostAfterConfirm(t *testing.T) {
 		FundID: fund.ID, Direction: model.DirectionSell,
 		TradeDate: "2026-12-08", ConfirmedShares: "400", ConfirmedAmount: "600",
 		RedemptionShares: "400",
-		Status: model.TxStatusConfirmed, DataAccuracy: model.AccuracyActual,
+		Status:           model.TxStatusConfirmed, DataAccuracy: model.AccuracyActual,
 	}
 	if err := db.Create(&buy).Error; err != nil {
 		t.Fatal(err)

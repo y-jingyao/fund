@@ -78,7 +78,7 @@ func (h *NavHandler) SyncNav(c *gin.Context) {
 	if abortIfErr(c, err) {
 		return
 	}
-	if abortIfErr(c, h.syncSvc.SyncFundNav(c.Request.Context(), fundID)) {
+	if abortIfErr(c, h.syncSvc.SyncFundNavByUser(c.Request.Context(), fundID)) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

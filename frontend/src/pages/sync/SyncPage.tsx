@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { CronTask, SyncStatus } from "../../types";
+import { CronTask, SyncLogItem } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Card, Badge } from "../../components/ui/Card";
 
@@ -14,29 +14,15 @@ const taskLabels: Record<string, string> = {
   all: "全部同步",
 };
 
-// 同步状态 key 的中文名
-function statusLabel(key: string): string {
-  const labels: Record<string, string> = {
-    "sync:calendar:last": "交易日历同步",
-    "sync:global:last": "全部净值同步",
-    "sync:global:error": "全局同步错误",
-    "sync:dividend:last": "分红同步",
-    "sync:missing:last": "净值缺失检查",
-    "sync:profile:last": "基金资料更新",
-    "sync:backup:last": "数据库备份",
-  };
-  return labels[key] || key;
-}
-
 export default function SyncPage() {
-  const [status, setStatus] = useState<SyncStatus[]>([]);
+  const [logs, setLogs] = useState<SyncLogItem[]>([]);
   const [cronTasks, setCronTasks] = useState<CronTask[]>([]);
   const [running, setRunning] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   const load = () => {
-    api.get<SyncStatus[]>("/api/sync/status").then(setStatus).catch((e) => setError(e.message));
+    api.get<SyncLogItem[]>("/api/sync/logs?limit=200").then(setLogs).catch((e) => setError(e.message));
     api.get<CronTask[]>("/api/settings/cron").then(setCronTasks).catch(() => {});
   };
 
@@ -58,13 +44,6 @@ export default function SyncPage() {
       setRunning("");
     }
   };
-
-  const isFailed = (v: string) => v.startsWith("失败") || v.startsWith("部分失败");
-
-  // 日志按时间排列（最新在前）；单只基金的逐次同步详情已不在页面展示
-  const sorted = [...status]
-    .filter((s) => !s.key.startsWith("sync:nav:"))
-    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 
   // 日志时间简写：MM-DD HH:mm
   const fmtShort = (v: string) => {
@@ -101,31 +80,29 @@ export default function SyncPage() {
       <Card>
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-medium">同步日志</h3>
-          <span className="text-xs text-slate-400">按时间倒序</span>
+          <span className="text-xs text-slate-400">按时间倒序 · 最近 {logs.length} 条，可上下滑动查看历史</span>
         </div>
         {/* 固定高度区域，内容超出可滚动 */}
-        <div className="h-80 space-y-1 overflow-y-auto pr-1">
-          {sorted.map((s) => (
-            <div key={s.key} className="border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
+        <div className="h-[36rem] space-y-1 overflow-y-auto pr-1">
+          {logs.map((s) => (
+            <div key={s.id} className="border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
               <div className="flex items-center gap-3">
                 <span className="w-20 shrink-0 font-mono text-xs text-slate-400">
-                  {fmtShort(s.updated_at)}
+                  {fmtShort(s.created_at)}
                 </span>
-                <span className="text-sm font-medium">{statusLabel(s.key)}</span>
-                <Badge color={isFailed(s.value) ? "red" : "green"}>
-                  {isFailed(s.value) ? "失败" : "正常"}
-                </Badge>
+                <span className="text-sm font-medium">{taskLabels[s.task] || s.task}</span>
+                <Badge color={s.failed ? "red" : "green"}>{s.failed ? "失败" : "正常"}</Badge>
               </div>
               <div
                 className={`mt-0.5 break-all pl-[5.75rem] text-xs leading-relaxed ${
-                  isFailed(s.value) ? "text-red-600 dark:text-red-400" : "text-slate-500"
+                  s.failed ? "text-red-600 dark:text-red-400" : "text-slate-500"
                 }`}
               >
-                {s.value}
+                {s.message}
               </div>
             </div>
           ))}
-          {sorted.length === 0 && <div className="text-slate-400">暂无同步记录</div>}
+          {logs.length === 0 && <div className="text-slate-400">暂无同步记录</div>}
         </div>
       </Card>
     </div>

@@ -144,6 +144,15 @@ export interface SyncStatus {
   updated_at: string;
 }
 
+// 同步任务执行日志（历史记录）
+export interface SyncLogItem {
+  id: number;
+  task: string;
+  message: string;
+  failed: boolean;
+  created_at: string;
+}
+
 // 定时任务（time 为每日 HH:mm 北京时间；非每日型任务 time 为原始 cron 表达式）
 export interface CronTask {
   name: string;

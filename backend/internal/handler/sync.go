@@ -25,6 +25,21 @@ func (h *SyncHandler) Status(c *gin.Context) {
 	c.JSON(http.StatusOK, items)
 }
 
+// Logs 最近同步日志（历史记录，按时间倒序）。
+func (h *SyncHandler) Logs(c *gin.Context) {
+	limit := 100
+	if v := c.Query("limit"); v != "" {
+		if n, err := parseUint(v); err == nil && n > 0 && n <= 300 {
+			limit = int(n)
+		}
+	}
+	items, err := h.syncSvc.Logs(c.Request.Context(), limit)
+	if abortIfErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, items)
+}
+
 // RunRequest 手动触发同步。
 type RunRequest struct {
 	Task string `json:"task" binding:"required"` // nav / dividend / profile / calendar / missing / backup / all
