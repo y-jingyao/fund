@@ -67,7 +67,7 @@ cp -r dist ../backend/web   # 交给后端托管（生产单进程部署）
 | missing_cron | — | 0 6 * * * | 净值缺失检查 |
 | dividend_cron | — | 30 21 * * * | 分红同步（每日 21:30） |
 | backup_cron | — | 0 16 * * * | 数据库备份（保留 7 份于 data/backups） |
-| update_repo | FUN_UPDATE_REPO | （空） | GitHub 仓库 `owner/repo`，用于在线检查与更新 |
+| update_repo | FUN_UPDATE_REPO | y-jingyao/fund | GitHub 仓库 `owner/repo`，用于在线检查与更新 |
 | — | FUN_UPDATE_TOKEN | — | 可选：GitHub Token（私有仓库或提高 API 限额） |
 
 定时任务一律按 `timezone`（默认 Asia/Shanghai，北京时间）触发，与服务器系统时区无关。
@@ -79,12 +79,9 @@ cp -r dist ../backend/web   # 交给后端托管（生产单进程部署）
 
 ### 首次接入
 
-1. 在 GitHub 创建仓库（如 `yourname/fund`），推送代码：
-   ```bash
-   git remote add origin git@github.com:yourname/fund.git
-   git push -u origin main
-   ```
-2. 服务器 `config.json` 增加 `"update_repo": "yourname/fund"`（或环境变量 `FUN_UPDATE_REPO=yourname/fund`），重启服务。
+1. 代码已推送至 `https://github.com/y-jingyao/fund`（`origin` 已配置）。
+2. `update_repo` 默认即为 `y-jingyao/fund`，无需额外配置（自定义仓库可改 `config.json` 的 `update_repo` 或环境变量 `FUN_UPDATE_REPO`）。
+3. 在 GitHub Releases 发布带 `fund-app.tar.gz` 资产的版本后，网页端即可检查并更新。
 
 ### 发布新版本
 

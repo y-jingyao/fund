@@ -12,5 +12,5 @@
   "calendar_cron": "30 8 * * *",
   "backup_cron": "0 16 * * *",
   "backup_keep_num": 7,
-  "update_repo": ""
+  "update_repo": "y-jingyao/fund"
 }

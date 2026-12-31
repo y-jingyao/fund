@@ -57,6 +57,7 @@ func Default() Config {
 		CalendarCron:       "30 8 * * *",   // 每日 08:30 自动同步交易日历
 		BackupCron:         "0 16 * * *",   // 每日 16:00
 		BackupKeepNum:      7,
+		UpdateRepo:         "y-jingyao/fund", // GitHub 仓库（在线检查/更新）
 	}
 }
 
