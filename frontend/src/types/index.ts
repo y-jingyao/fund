@@ -158,6 +158,37 @@ export interface SyncLogPage {
   total: number;
 }
 
+// 接口访问日志
+export interface AccessLogItem {
+  id: number;
+  method: string;
+  path: string;
+  status: number;
+  latency_ms: number;
+  ip: string;
+  created_at: string;
+}
+
+// 系统操作日志
+export interface SystemLogItem {
+  id: number;
+  category: string;
+  message: string;
+  created_at: string;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+}
+
+export const SYSTEM_LOG_CATEGORIES: Record<string, string> = {
+  auth: "账号",
+  settings: "设置",
+  update: "更新",
+  system: "系统",
+};
+
 export const SYNC_TASK_LABELS: Record<string, string> = {
   nav: "正式净值同步",
   dividend: "分红数据同步",

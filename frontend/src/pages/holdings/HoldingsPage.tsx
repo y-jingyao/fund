@@ -46,10 +46,18 @@ export default function HoldingsPage() {
               <th className="text-right">平均成本</th>
               <th className="text-right">最新净值</th>
               <th className="text-right">当前市值</th>
-              <th className="text-right">持有收益</th>
-              <th className="text-right">已实现收益</th>
-              <th className="text-right">累计收益</th>
-              <th className="text-right">收益率</th>
+              <th className="text-right" title="当前持仓的浮动盈亏 = 当前市值 − 剩余持仓成本（货币基金为累计万份收益收入）">
+                持有收益
+              </th>
+              <th className="text-right" title="已卖出部分的落袋盈亏 = 卖出到账金额 − 卖出份额对应成本">
+                已实现收益
+              </th>
+              <th className="text-right" title="该基金累计总盈亏 = 持有收益 + 已实现收益 + 现金分红收益">
+                累计收益
+              </th>
+              <th className="text-right" title="持有收益率 = 持有收益 ÷ 持仓成本">
+                收益率
+              </th>
             </tr>
           </thead>
           <tbody>

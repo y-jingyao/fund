@@ -20,9 +20,11 @@ import (
 	"fundapp/internal/service/fund"
 	"fundapp/internal/service/holding"
 	syncsvc "fundapp/internal/service/sync"
+	"fundapp/internal/service/syslog"
 	"fundapp/internal/service/tradecal"
 	"fundapp/internal/service/transaction"
 	"fundapp/internal/service/updater"
+	"fundapp/internal/version"
 
 	"github.com/gin-gonic/gin"
 )
@@ -50,7 +52,9 @@ func main() {
 
 	ctx := context.Background()
 
-	// 认证
+	// 系统操作日志与认证
+	sysSvc := syslog.New(gdb)
+	sysSvc.Add(ctx, "system", "服务启动（版本 "+version.Version+"）")
 	authSvc := auth.New(gdb, cfg.SessionTTLHours)
 	if err := authSvc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		log.Printf("warn: %v", err)
@@ -88,8 +92,9 @@ func main() {
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{
 		SkipPaths: []string{"/api/auth/me"},
 	}))
+	r.Use(middleware.AccessLog(gdb))
 
-	authH := handler.NewAuthHandler(authSvc, cfg.SecureCookie, cfg.SessionTTLHours)
+	authH := handler.NewAuthHandler(authSvc, cfg.SecureCookie, cfg.SessionTTLHours, sysSvc)
 	api := r.Group("/api")
 	{
 		api.POST("/auth/login", authH.Login)
@@ -143,15 +148,18 @@ func main() {
 
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
-		protected.GET("/sync/logs", syncH.Logs)
-		protected.GET("/logs", syncH.QueryLogs)
 		protected.POST("/sync/run", syncH.Run)
 
-		settingsH := handler.NewSettingsHandler(sched)
+		logsH := handler.NewLogsHandler(gdb, syncSvc)
+		protected.GET("/logs", logsH.SyncLogs)
+		protected.GET("/logs/access", logsH.AccessLogs)
+		protected.GET("/logs/system", logsH.SystemLogs)
+
+		settingsH := handler.NewSettingsHandler(sched, sysSvc)
 		protected.GET("/settings/cron", settingsH.GetCron)
 		protected.PUT("/settings/cron", settingsH.UpdateCron)
 
-		sysH := handler.NewSystemHandler(updater.New(cfg))
+		sysH := handler.NewSystemHandler(updater.New(cfg), sysSvc)
 		protected.GET("/system/version", sysH.Version)
 		protected.POST("/system/update", sysH.Update)
 	}

@@ -115,7 +115,6 @@ func (h *HoldingHandler) DashboardCategoryTrends(c *gin.Context) {
 	c.JSON(http.StatusOK, trends)
 }
 
-
 func (h *HoldingHandler) DashboardFundTrends(c *gin.Context) {
 	days := 120
 	if v := c.Query("days"); v != "" {

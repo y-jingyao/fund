@@ -36,6 +36,8 @@ func Open(path string) (*gorm.DB, error) {
 		&model.TradeDay{},
 		&model.AppSetting{},
 		&model.SyncLog{},
+		&model.AccessLog{},
+		&model.SystemLog{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

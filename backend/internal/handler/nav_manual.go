@@ -26,9 +26,9 @@ func NewManualNavHandler(db *gorm.DB, hold *holding.Service, txSvc *transaction.
 
 type manualNavRequest struct {
 	NavDate     string `json:"nav_date" binding:"required"`
-	UnitNav     string `json:"unit_nav"`      // 普通基金：单位净值；货币基金忽略（恒为 1）
-	MoneyIncome string `json:"money_income"`  // 货币基金：万份收益
-	SevenDays   string `json:"seven_days"`    // 货币基金：七日年化%（可选）
+	UnitNav     string `json:"unit_nav"`     // 普通基金：单位净值；货币基金忽略（恒为 1）
+	MoneyIncome string `json:"money_income"` // 货币基金：万份收益
+	SevenDays   string `json:"seven_days"`   // 货币基金：七日年化%（可选）
 }
 
 // Create 手动录入净值（幂等 upsert），并自动补齐待净值交易。

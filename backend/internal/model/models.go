@@ -210,3 +210,22 @@ type SyncLog struct {
 	Failed    bool      `gorm:"not null;default:false" json:"failed"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
+
+// AccessLog 接口访问日志（表 access_logs），记录每次 /api 请求，保留最近若干条。
+type AccessLog struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Method    string    `gorm:"size:8;not null" json:"method"`
+	Path      string    `gorm:"size:255;not null" json:"path"`
+	Status    int       `gorm:"not null" json:"status"`
+	LatencyMs int64     `gorm:"not null;default:0" json:"latency_ms"`
+	IP        string    `gorm:"size:64" json:"ip"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}
+
+// SystemLog 系统操作日志（表 system_logs）：登录/登出、账号与设置修改、在线更新、服务启动等。
+type SystemLog struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Category  string    `gorm:"size:32;not null;index" json:"category"` // auth / settings / update / system
+	Message   string    `gorm:"not null" json:"message"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}

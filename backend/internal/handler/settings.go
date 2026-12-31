@@ -8,17 +8,19 @@ import (
 	"strings"
 
 	"fundapp/internal/scheduler"
+	"fundapp/internal/service/syslog"
 
 	"github.com/gin-gonic/gin"
 )
 
 // SettingsHandler 系统设置（定时任务触发时间等）。
 type SettingsHandler struct {
-	sched *scheduler.Scheduler
+	sched  *scheduler.Scheduler
+	sysLog *syslog.Service
 }
 
-func NewSettingsHandler(sched *scheduler.Scheduler) *SettingsHandler {
-	return &SettingsHandler{sched: sched}
+func NewSettingsHandler(sched *scheduler.Scheduler, sysLog *syslog.Service) *SettingsHandler {
+	return &SettingsHandler{sched: sched, sysLog: sysLog}
 }
 
 var hhmmRe = regexp.MustCompile(`^([01]?\d|2[0-3]):([0-5]\d)$`)
@@ -65,6 +67,13 @@ func (h *SettingsHandler) UpdateCron(c *gin.Context) {
 	if err := h.sched.SetTaskSpecs(specs); err != nil {
 		errorResponse(c, http.StatusBadRequest, err)
 		return
+	}
+	if len(req) > 0 {
+		parts := make([]string, 0, len(req))
+		for name, v := range req {
+			parts = append(parts, fmt.Sprintf("%s=%s", name, v))
+		}
+		h.sysLog.Add(c.Request.Context(), "settings", "修改定时任务时间："+strings.Join(parts, "，"))
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

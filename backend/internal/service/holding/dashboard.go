@@ -493,7 +493,7 @@ type FundTrends struct {
 
 // DashboardFundTrends 每只基金的每日收益/累计收益/市值序列，供收益趋势（每只基金）图表使用。
 // 缺失净值日沿用上一有效净值日的市值与累计收益（前值结转），当日收益记 0。
-// 已清仓基金（当前持仓为 0）仅在曾经持仓的日期区间显示，清仓后的日期置空不显示。
+// 已清仓基金（当前持仓为 0）从买入 T 日显示到全部卖出的 T 日（含当日），清仓后的日期不显示。
 func (s *Service) DashboardFundTrends(ctx context.Context, days int) (*FundTrends, error) {
 	var funds []model.Fund
 	if err := s.db.WithContext(ctx).Order("fund_code").Find(&funds).Error; err != nil {
@@ -529,21 +529,29 @@ func (s *Service) DashboardFundTrends(ctx context.Context, days int) (*FundTrend
 	lastPt := make([]DailyIncomePoint, len(fs))
 	hasLast := make([]bool, len(fs))
 
-	// 已清仓基金：只在持仓期间显示（最后持仓日之后的图表日期不显示，仍为空的点由前端断线）。
-	// 仍在持仓的基金不受限制（缺失净值日沿用前值结转）。
-	heldLimit := make([]string, len(fs))
+	// 已清仓基金：只在持仓期间显示（买入 T 日起 → 全部卖出的 T 日止，含卖出当日）；
+	// 清仓后的图表日期不显示（为空点，由前端断线）。仍在持仓的基金不受限制（缺失净值日沿用前值结转）。
+	cleared := make([]bool, len(fs))
+	lastShown := make([]string, len(fs)) // 已清仓时最后显示的日期（清仓日 = 全部卖出的 T 日）
 	for i, f := range fs {
 		if f.series[len(f.series)-1].Shares.IsPositive() {
-			heldLimit[i] = ""
-			continue
+			continue // 仍在持仓：不限制结束日期
 		}
-		lastHeld := ""
-		for _, pt := range f.series {
+		cleared[i] = true
+		lastNonZero := -1
+		for j, pt := range f.series {
 			if pt.Shares.IsPositive() {
-				lastHeld = pt.Date
+				lastNonZero = j
 			}
 		}
-		heldLimit[i] = lastHeld
+		switch {
+		case lastNonZero == -1:
+			lastShown[i] = "" // 从未持仓：不显示任何日期
+		case lastNonZero+1 < len(f.series):
+			lastShown[i] = f.series[lastNonZero+1].Date // 清仓日（全部卖出的 T 日）也显示
+		default:
+			lastShown[i] = f.series[lastNonZero].Date
+		}
 	}
 
 	result := map[string][]CategoryTrendValue{}
@@ -561,8 +569,8 @@ func (s *Service) DashboardFundTrends(ctx context.Context, days int) (*FundTrend
 			if !hasLast[i] {
 				continue
 			}
-			if heldLimit[i] != "" && d > heldLimit[i] {
-				continue // 已清仓，清仓后不显示
+			if cleared[i] && (lastShown[i] == "" || d > lastShown[i]) {
+				continue // 已清仓：清仓日之后的日期不显示
 			}
 			key := strconv.FormatUint(uint64(f.id), 10)
 			arr := result[key]

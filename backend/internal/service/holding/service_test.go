@@ -146,13 +146,16 @@ func TestFundTrendsTruncatesClearedFund(t *testing.T) {
 	if len(arr) != 4 {
 		t.Fatalf("series len %d, dates %v", len(arr), ft.Dates)
 	}
-	// 12-07（持仓）、12-08（持仓）有数据
+	// 12-07 买入日起至 12-09 全部卖出的 T 日（含当日）均显示
 	if arr[0].Value != "1000" || arr[1].Value != "1008" {
 		t.Fatalf("held period value: %+v %+v", arr[0], arr[1])
 	}
-	// 12-09（清仓日）及 12-10 不显示
-	if arr[2].Value != "" || arr[3].Value != "" {
-		t.Fatalf("cleared dates should be empty: %+v %+v", arr[2], arr[3])
+	if arr[2].Value != "0" || arr[2].CumIncome != "16" || arr[2].Income != "8" {
+		t.Fatalf("sell T day should be shown: %+v", arr[2])
+	}
+	// 清仓日之后（12-10）不显示
+	if arr[3].Value != "" {
+		t.Fatalf("after clear date should be empty: %+v", arr[3])
 	}
 }
 
