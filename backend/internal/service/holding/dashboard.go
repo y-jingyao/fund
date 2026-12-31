@@ -13,27 +13,27 @@ import (
 
 // HoldingItem 持仓列表条目（含基金信息）。
 type HoldingItem struct {
-	FundID           uint    `json:"fund_id"`
-	FundCode         string  `json:"fund_code"`
-	FundName         string  `json:"fund_name"`
-	UserAlias        string  `json:"user_alias"`
-	ShareClass       string  `json:"share_class"`
-	UserCategory     string  `json:"user_category"`
-	IsMoneyFund      bool    `json:"is_money_fund"`
-	Shares           string  `json:"shares"`
-	AvgCost          string  `json:"avg_cost"`
-	CostAmount       string  `json:"cost_amount"`
-	LatestNav        string  `json:"latest_nav"`
-	LatestNavDate    string  `json:"latest_nav_date"`
-	LatestMoneyIncome string `json:"latest_money_income"` // 货币基金：最新万份收益
-	LatestSevenDays  string  `json:"latest_seven_days"`   // 货币基金：最新七日年化%
-	MarketValue      string  `json:"market_value"`
-	HoldingIncome    string  `json:"holding_income"`
-	RealizedIncome   string  `json:"realized_income"`
-	DividendIncome   string  `json:"dividend_income"`
-	TotalIncome      string  `json:"total_income"`
+	FundID            uint    `json:"fund_id"`
+	FundCode          string  `json:"fund_code"`
+	FundName          string  `json:"fund_name"`
+	UserAlias         string  `json:"user_alias"`
+	ShareClass        string  `json:"share_class"`
+	UserCategory      string  `json:"user_category"`
+	IsMoneyFund       bool    `json:"is_money_fund"`
+	Shares            string  `json:"shares"`
+	AvgCost           string  `json:"avg_cost"`
+	CostAmount        string  `json:"cost_amount"`
+	LatestNav         string  `json:"latest_nav"`
+	LatestNavDate     string  `json:"latest_nav_date"`
+	LatestMoneyIncome string  `json:"latest_money_income"` // 货币基金：最新万份收益
+	LatestSevenDays   string  `json:"latest_seven_days"`   // 货币基金：最新七日年化%
+	MarketValue       string  `json:"market_value"`
+	HoldingIncome     string  `json:"holding_income"`
+	RealizedIncome    string  `json:"realized_income"`
+	DividendIncome    string  `json:"dividend_income"`
+	TotalIncome       string  `json:"total_income"`
 	HoldingReturnRate *string `json:"holding_return_rate"`
-	DataIncomplete   bool    `json:"data_incomplete"` // 净值缺失，收益数据不完整
+	DataIncomplete    bool    `json:"data_incomplete"` // 净值缺失，收益数据不完整
 }
 
 // ListHoldings 全部基金持仓汇总（按用户分类可选过滤）。
@@ -51,6 +51,10 @@ func (s *Service) ListHoldings(ctx context.Context, category string) ([]HoldingI
 		item, err := s.holdingItem(ctx, f)
 		if err != nil {
 			return nil, err
+		}
+		// 持仓为 0 的基金不展示（历史清仓基金仍在总收益中计入其已实现收益/分红）
+		if decStr(item.Shares).IsZero() {
+			continue
 		}
 		items = append(items, item)
 	}
@@ -102,14 +106,14 @@ func (s *Service) holdingItem(ctx context.Context, f model.Fund) (HoldingItem, e
 		FundID: f.ID, FundCode: f.FundCode, FundName: f.FundName,
 		UserAlias: f.UserAlias, ShareClass: f.ShareClass, UserCategory: f.UserCategory,
 		IsMoneyFund: isMoney,
-		Shares: p.Shares.String(), AvgCost: p.AvgCost.String(),
-		CostAmount: p.CostAmount.String(),
+		Shares:      p.Shares.String(), AvgCost: p.AvgCost.String(),
+		CostAmount:     p.CostAmount.String(),
 		RealizedIncome: p.RealizedIncome.String(),
 		DividendIncome: p.DividendIncome.String(),
-		MarketValue: sum.MarketValue.String(),
-		HoldingIncome: sum.HoldingIncome.String(),
-		TotalIncome: sum.TotalIncome.String(),
-		LatestNav: sum.LatestNav.String(), LatestNavDate: sum.LatestNavDate,
+		MarketValue:    sum.MarketValue.String(),
+		HoldingIncome:  sum.HoldingIncome.String(),
+		TotalIncome:    sum.TotalIncome.String(),
+		LatestNav:      sum.LatestNav.String(), LatestNavDate: sum.LatestNavDate,
 		DataIncomplete: nav == nil,
 	}
 	if sum.HoldingReturnRate != nil {
@@ -131,15 +135,15 @@ func (s *Service) holdingItem(ctx context.Context, f model.Fund) (HoldingItem, e
 
 // DashboardSummary Dashboard 顶部汇总。
 type DashboardSummary struct {
-	TotalAssets      string  `json:"total_assets"`       // 总市值
-	TotalIncome      string  `json:"total_income"`       // 累计收益（已实现+持有+分红）
-	TodayIncome      string  `json:"today_income"`       // 最新净值日收益（基于正式净值）
-	TotalReturnRate  *string `json:"total_return_rate"`  // 整体收益率（总收益/总成本），成本为 0 时 null
-	InvestedCost     string  `json:"invested_cost"`      // 当前持仓成本总额
-	RealizedIncome   string  `json:"realized_income"`
-	DividendIncome   string  `json:"dividend_income"`
-	LatestNavDate    string  `json:"latest_nav_date"`    // 收益统计截止的净值日期
-	DataIncomplete   bool    `json:"data_incomplete"`
+	TotalAssets     string  `json:"total_assets"`      // 总市值
+	TotalIncome     string  `json:"total_income"`      // 累计收益（已实现+持有+分红）
+	TodayIncome     string  `json:"today_income"`      // 最新净值日收益（基于正式净值）
+	TotalReturnRate *string `json:"total_return_rate"` // 整体收益率（总收益/总成本），成本为 0 时 null
+	InvestedCost    string  `json:"invested_cost"`     // 当前持仓成本总额
+	RealizedIncome  string  `json:"realized_income"`
+	DividendIncome  string  `json:"dividend_income"`
+	LatestNavDate   string  `json:"latest_nav_date"` // 收益统计截止的净值日期
+	DataIncomplete  bool    `json:"data_incomplete"`
 }
 
 // DashboardSummary 计算组合汇总。
@@ -246,10 +250,10 @@ func shiftDate(date string, n int) string {
 
 // TrendPoint 资产/收益趋势数据点。
 type TrendPoint struct {
-	Date     string `json:"date"`
+	Date       string `json:"date"`
 	TotalValue string `json:"total_value"` // 组合总市值
-	Income   string `json:"income"`      // 当日收益
-	CumIncome string `json:"cum_income"`  // 累计收益（不含分红）
+	Income     string `json:"income"`      // 当日收益
+	CumIncome  string `json:"cum_income"`  // 累计收益（不含分红）
 }
 
 // DashboardTrends 组合趋势：汇总各基金每日市值与收益。
@@ -354,9 +358,9 @@ type CategoryTrendValue struct {
 
 // CategoryTrends 分组趋势：按用户分类汇总的每日市值/收益序列。
 type CategoryTrends struct {
-	Dates      []string                          `json:"dates"`
-	Categories map[string][]CategoryTrendValue   `json:"categories"` // key: user_category，与 Dates 对齐（无数据的日期为 nil）
-	Total      []CategoryTrendValue              `json:"total"`      // 全组合汇总，与 Dates 对齐
+	Dates      []string                        `json:"dates"`
+	Categories map[string][]CategoryTrendValue `json:"categories"` // key: user_category，与 Dates 对齐（无数据的日期为 nil）
+	Total      []CategoryTrendValue            `json:"total"`      // 全组合汇总，与 Dates 对齐
 }
 
 // DashboardCategoryTrends 四类分组趋势（每日收益/累计收益/市值），供分组图表与分布图表使用。
@@ -563,7 +567,6 @@ func (s *Service) DashboardFundTrends(ctx context.Context, days int) (*FundTrend
 
 	return &FundTrends{Dates: dates, Funds: result}, nil
 }
-
 
 // AllocationItem 基金配置比例（按用户分类汇总）。
 type AllocationItem struct {

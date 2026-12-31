@@ -16,7 +16,7 @@ import { Chart } from "../../components/Chart";
 import { Dialog } from "../../components/ui/Dialog";
 import { Input, Label } from "../../components/ui/Input";
 import { FormEvent } from "react";
-import { fmtMoney, fmtNav, fmtPercent, fmtShares, fmtSignedMoney, isNegative, isPositive } from "../../utils/format";
+import { fmtMoney, fmtNav, fmtPercent, fmtShares, fmtSignedMoney, fmtTxAmountShares, isNegative, isPositive } from "../../utils/format";
 
 export default function FundDetailPage() {
   const { id } = useParams();
@@ -150,8 +150,8 @@ export default function FundDetailPage() {
               <tr className="border-b text-left text-xs text-slate-500">
                 <th className="py-1">T 日</th>
                 <th>方向</th>
-                <th className="text-right">金额/份额</th>
-                <th className="text-right">净值</th>
+                <th className="pr-4 text-right">金额 / 份额</th>
+                <th className="pr-4 text-right">净值</th>
                 <th className="text-right">状态</th>
               </tr>
             </thead>
@@ -160,10 +160,8 @@ export default function FundDetailPage() {
                 <tr key={t.id} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="py-1.5">{t.trade_date}</td>
                   <td>{t.direction === "buy" ? "买入" : "卖出"}</td>
-                  <td className="text-right">
-                    {t.direction === "buy" ? fmtMoney(t.application_amount) : fmtShares(t.redemption_shares)}
-                  </td>
-                  <td className="text-right">{t.confirmed_nav ? fmtNav(t.confirmed_nav) : "缺失"}</td>
+                  <td className="whitespace-nowrap pr-4 text-right">{fmtTxAmountShares(t)}</td>
+                  <td className="pr-4 text-right">{t.confirmed_nav ? fmtNav(t.confirmed_nav) : "缺失"}</td>
                   <td className="text-right">{TX_STATUS_LABELS[t.status]}</td>
                 </tr>
               ))}

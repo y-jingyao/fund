@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Label, Select } from "../../components/ui/Input";
 import { Card, Badge } from "../../components/ui/Card";
 import { Dialog } from "../../components/ui/Dialog";
-import { fmtDateTime, fmtMoney, fmtNav, fmtShares, localInputToRFC3339, nowLocalInput } from "../../utils/format";
+import { fmtDateTime, fmtMoney, fmtNav, fmtShares, localInputToRFC3339, nowLocalInput, toLocalInput } from "../../utils/format";
 
 export default function TransactionsPage() {
   const [txs, setTxs] = useState<Transaction[]>([]);
@@ -184,15 +184,17 @@ export default function TransactionsPage() {
                       <Button variant="ghost" size="sm" onClick={() => setConfirmTx(t)}>
                         确认
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setEditTx(t)}>
-                        编辑
-                      </Button>
                     </>
                   )}
                   {t.status !== "cancelled" && (
-                    <Button variant="ghost" size="sm" onClick={() => cancel(t)}>
-                      撤销
-                    </Button>
+                    <>
+                      <Button variant="ghost" size="sm" onClick={() => setEditTx(t)}>
+                        编辑
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => cancel(t)}>
+                        撤销
+                      </Button>
+                    </>
                   )}
                   {t.status !== "confirmed" && (
                     <Button variant="ghost" size="sm" onClick={() => del(t)}>
@@ -252,6 +254,10 @@ function CreateTxDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
+    if (!fundId) {
+      setError("请先搜索并选择基金");
+      return;
+    }
     setLoading(true);
     try {
       await api.post("/api/transactions", {
@@ -276,15 +282,8 @@ function CreateTxDialog({
     <Dialog open={open} title="录入交易" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <div>
-          <Label>基金</Label>
-          <Select value={fundId} onChange={(e) => setFundId(e.target.value)} required>
-            <option value="">请选择</option>
-            {funds.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.user_alias || f.fund_name} ({f.fund_code})
-              </option>
-            ))}
-          </Select>
+          <Label>基金（支持按名称/别名/代码搜索）</Label>
+          <FundPicker funds={funds} value={fundId} onChange={setFundId} />
         </div>
         <div>
           <Label>方向</Label>
@@ -325,11 +324,85 @@ function CreateTxDialog({
   );
 }
 
+// FundPicker 可搜索的基金选择框（按别名/名称/代码模糊匹配）
+function FundPicker({
+  funds,
+  value,
+  onChange,
+}: {
+  funds: Fund[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const selected = funds.find((f) => String(f.id) === value);
+  const q = query.trim().toLowerCase();
+  const matched = funds.filter((f) => {
+    if (!q) return true;
+    return (
+      (f.user_alias || "").toLowerCase().includes(q) ||
+      f.fund_name.toLowerCase().includes(q) ||
+      f.fund_code.toLowerCase().includes(q)
+    );
+  });
+  const display = open
+    ? query
+    : selected
+      ? `${selected.user_alias ? `${selected.user_alias} · ` : ""}${selected.fund_name} (${selected.fund_code})`
+      : "";
+
+  return (
+    <div className="relative">
+      <Input
+        value={display}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+          if (value) onChange("");
+        }}
+        onFocus={() => {
+          setOpen(true);
+          setQuery("");
+        }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        placeholder="输入基金名称、别名或代码搜索"
+      />
+      {open && (
+        <div className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          {matched.map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(String(f.id));
+                setQuery("");
+                setOpen(false);
+              }}
+              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {f.user_alias ? `${f.user_alias} · ${f.fund_name}` : f.fund_name}
+              <span className="ml-1 font-mono text-xs text-slate-400">{f.fund_code}</span>
+            </button>
+          ))}
+          {matched.length === 0 && <div className="px-3 py-2 text-xs text-slate-400">无匹配基金</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EditTxDialog({ tx, onClose, onSaved }: { tx: Transaction; onClose: () => void; onSaved: () => void }) {
+  const confirmed = tx.status === "confirmed";
   const [amount, setAmount] = useState(tx.application_amount);
   const [shares, setShares] = useState(tx.redemption_shares);
   const [fee, setFee] = useState(tx.fee_amount || "");
   const [remark, setRemark] = useState(tx.remark);
+  const [appTime, setAppTime] = useState(toLocalInput(tx.application_time));
+  const [confirmShares, setConfirmShares] = useState(tx.confirmed_shares);
+  const [confirmAmount, setConfirmAmount] = useState(tx.confirmed_amount);
+  const [confirmDate, setConfirmDate] = useState(tx.actual_confirm_date || tx.income_start_date);
   const [error, setError] = useState("");
 
   const submit = async (e: FormEvent) => {
@@ -341,6 +414,13 @@ function EditTxDialog({ tx, onClose, onSaved }: { tx: Transaction; onClose: () =
         shares: tx.direction === "sell" ? shares : undefined,
         fee_amount: fee || "0",
         remark,
+        application_time: appTime ? localInputToRFC3339(appTime) : undefined,
+        // 已确认交易：仅当用户修改了确认值/确认日期时才提交，否则由后端按 T 日净值重算
+        confirmed_shares:
+          confirmed && tx.direction === "buy" && confirmShares !== tx.confirmed_shares ? confirmShares : undefined,
+        confirmed_amount:
+          confirmed && tx.direction === "sell" && confirmAmount !== tx.confirmed_amount ? confirmAmount : undefined,
+        actual_confirm_date: confirmed && confirmDate && confirmDate !== tx.actual_confirm_date ? confirmDate : undefined,
       });
       onSaved();
       onClose();
@@ -352,6 +432,12 @@ function EditTxDialog({ tx, onClose, onSaved }: { tx: Transaction; onClose: () =
   return (
     <Dialog open title={`编辑交易 #${tx.id}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
+        {confirmed && (
+          <div className="rounded-md bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            已确认交易：修改后持仓、收益与图表将按新数据重新计算。金额/费用/申请时间变更且 T 日净值可用时，
+            未手动修改的确认值会自动按 T 日净值重算。
+          </div>
+        )}
         {tx.direction === "buy" ? (
           <div>
             <Label>申购金额（含申购费）</Label>
@@ -367,6 +453,29 @@ function EditTxDialog({ tx, onClose, onSaved }: { tx: Transaction; onClose: () =
           <Label>{tx.direction === "buy" ? "申购费" : "赎回费"}</Label>
           <Input value={fee} onChange={(e) => setFee(e.target.value)} placeholder="0.00" />
         </div>
+        <div>
+          <Label>申请时间（15:00 前归当日 T 日，之后归下一交易日）</Label>
+          <Input type="datetime-local" value={appTime} onChange={(e) => setAppTime(e.target.value)} required />
+        </div>
+        {confirmed && (
+          <>
+            <div>
+              <Label>实际确认日期</Label>
+              <Input type="date" value={confirmDate} onChange={(e) => setConfirmDate(e.target.value)} required />
+            </div>
+            {tx.direction === "buy" ? (
+              <div>
+                <Label>确认份额</Label>
+                <Input value={confirmShares} onChange={(e) => setConfirmShares(e.target.value)} required />
+              </div>
+            ) : (
+              <div>
+                <Label>赎回金额（确认到账）</Label>
+                <Input value={confirmAmount} onChange={(e) => setConfirmAmount(e.target.value)} />
+              </div>
+            )}
+          </>
+        )}
         <div>
           <Label>备注</Label>
           <Input value={remark} onChange={(e) => setRemark(e.target.value)} />

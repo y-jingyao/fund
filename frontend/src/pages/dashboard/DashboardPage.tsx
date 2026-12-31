@@ -14,7 +14,7 @@ import {
 } from "../../types";
 import { Card } from "../../components/ui/Card";
 import { Chart } from "../../components/Chart";
-import { fmtMoney, fmtNav, fmtSignedMoney, fmtPercent, isNegative, isPositive } from "../../utils/format";
+import { fmtMoney, fmtNav, fmtSignedMoney, fmtPercent, fmtTxAmountShares, isNegative, isPositive } from "../../utils/format";
 
 // 四类分组固定配色
 const CATEGORY_COLORS: Record<string, string> = {
@@ -64,7 +64,7 @@ export default function DashboardPage() {
     setCatTrends(ct);
     setFundTrends(ft);
     setAllocation(a);
-    setHoldings(h.filter((x) => Number(x.shares) > 0 || Number(x.realized_income) !== 0));
+    setHoldings(h.filter((x) => Number(x.shares) > 0));
     setRecentTx(tx.slice(0, 8));
   }
 
@@ -369,7 +369,7 @@ export default function DashboardPage() {
               <tr className="border-b text-left text-xs text-slate-500">
                 <th className="py-1">T 日</th>
                 <th>方向</th>
-                <th className="text-right">金额/份额</th>
+                <th className="text-right">金额 / 份额</th>
                 <th className="text-right">状态</th>
               </tr>
             </thead>
@@ -378,9 +378,7 @@ export default function DashboardPage() {
                 <tr key={t.id} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="py-1.5">{t.trade_date}</td>
                   <td>{t.direction === "buy" ? "买入" : "卖出"}</td>
-                  <td className="text-right">
-                    {t.direction === "buy" ? fmtMoney(t.application_amount) : t.redemption_shares}
-                  </td>
+                  <td className="text-right">{fmtTxAmountShares(t)}</td>
                   <td className="text-right">{TX_STATUS_LABELS[t.status]}</td>
                 </tr>
               ))}
