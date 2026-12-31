@@ -37,7 +37,9 @@ type HoldingItem struct {
 }
 
 // ListHoldings 全部基金持仓汇总（按用户分类可选过滤）。
-func (s *Service) ListHoldings(ctx context.Context, category string) ([]HoldingItem, error) {
+// includeZero 为 false 时仅返回持仓 > 0 的基金（总览等使用）；
+// 为 true 时同时返回持仓为 0 的基金（持仓页展示已清仓记录使用）。
+func (s *Service) ListHoldings(ctx context.Context, category string, includeZero bool) ([]HoldingItem, error) {
 	var funds []model.Fund
 	q := s.db.WithContext(ctx).Order("fund_code")
 	if category != "" {
@@ -52,8 +54,8 @@ func (s *Service) ListHoldings(ctx context.Context, category string) ([]HoldingI
 		if err != nil {
 			return nil, err
 		}
-		// 持仓为 0 的基金不展示（历史清仓基金仍在总收益中计入其已实现收益/分红）
-		if decStr(item.Shares).IsZero() {
+		// 持仓为 0 的基金默认不展示（历史清仓基金仍在总收益中计入其已实现收益/分红）
+		if !includeZero && decStr(item.Shares).IsZero() {
 			continue
 		}
 		items = append(items, item)
@@ -606,7 +608,7 @@ type AllocationItem struct {
 
 // DashboardAllocation 四类基金资产分布。
 func (s *Service) DashboardAllocation(ctx context.Context) ([]AllocationItem, error) {
-	items, err := s.ListHoldings(ctx, "")
+	items, err := s.ListHoldings(ctx, "", false)
 	if err != nil {
 		return nil, err
 	}

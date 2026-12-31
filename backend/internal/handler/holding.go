@@ -21,7 +21,8 @@ func NewHoldingHandler(holdSvc *holding.Service, db *gorm.DB) *HoldingHandler {
 
 func (h *HoldingHandler) List(c *gin.Context) {
 	category := c.Query("category")
-	items, err := h.holdSvc.ListHoldings(c.Request.Context(), category)
+	includeZero := c.Query("include_zero") == "1" || c.Query("include_zero") == "true"
+	items, err := h.holdSvc.ListHoldings(c.Request.Context(), category, includeZero)
 	if abortIfErr(c, err) {
 		return
 	}
