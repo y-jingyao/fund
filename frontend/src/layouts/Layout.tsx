@@ -9,6 +9,7 @@ const navItems = [
   { to: "/holdings", label: "持仓" },
   { to: "/transactions", label: "交易" },
   { to: "/sync", label: "同步" },
+  { to: "/logs", label: "日志" },
   { to: "/settings", label: "设置" },
 ];
 

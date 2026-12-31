@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"fundapp/internal/config"
-	funddb "fundapp/internal/db"
 	"fundapp/internal/datasource/eastmoney"
+	funddb "fundapp/internal/db"
 	"fundapp/internal/handler"
 	"fundapp/internal/middleware"
 	"fundapp/internal/scheduler"
@@ -144,6 +144,7 @@ func main() {
 		syncH := handler.NewSyncHandler(syncSvc)
 		protected.GET("/sync/status", syncH.Status)
 		protected.GET("/sync/logs", syncH.Logs)
+		protected.GET("/logs", syncH.QueryLogs)
 		protected.POST("/sync/run", syncH.Run)
 
 		settingsH := handler.NewSettingsHandler(sched)
@@ -155,16 +156,25 @@ func main() {
 		protected.POST("/system/update", sysH.Update)
 	}
 
-	// 前端静态文件托管（SPA 路由回退到 index.html）
-	if info, err := os.Stat(cfg.WebDist); err == nil && info.IsDir() {
-		r.NoRoute(func(c *gin.Context) {
+	// 前端静态文件托管（SPA 路由回退到 index.html）；未知的 /api 路径返回 JSON 404，
+	// 避免前端把 index.html 当作 API 数据解析而崩溃。
+	r.NoRoute(func(c *gin.Context) {
+		if len(c.Request.URL.Path) >= 5 && c.Request.URL.Path[:5] == "/api/" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "接口不存在"})
+			return
+		}
+		if info, err := os.Stat(cfg.WebDist); err == nil && info.IsDir() {
 			path := filepath.Join(cfg.WebDist, c.Request.URL.Path)
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
 				c.File(path)
 				return
 			}
 			c.File(filepath.Join(cfg.WebDist, "index.html"))
-		})
+			return
+		}
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	})
+	if info, err := os.Stat(cfg.WebDist); err == nil && info.IsDir() {
 		log.Printf("serving web dist from %s", cfg.WebDist)
 	}
 

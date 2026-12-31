@@ -62,15 +62,16 @@ type cached struct {
 
 // Service 在线更新服务。
 type Service struct {
-	cfg       config.Config
-	apiClient *http.Client
-	dlClient  *http.Client
-	apiBase   string // GitHub API 地址，测试可替换
-	exeFn     func() (string, error)
-	webDirFn  func() string
-	mu        sync.Mutex
-	cache     *cached
-	updating  bool
+	cfg        config.Config
+	apiClient  *http.Client
+	dlClient   *http.Client
+	apiBase    string // GitHub API 地址，测试可替换
+	exeFn      func() (string, error)
+	webDirFn   func() string
+	mu         sync.Mutex
+	cache      *cached
+	updating   bool
+	restartExe string // 更新后的目标二进制路径（替换前记录，供重启使用）
 }
 
 func New(cfg config.Config) *Service {
@@ -287,6 +288,12 @@ func (s *Service) Update(ctx context.Context) (ReleaseInfo, error) {
 	if err != nil {
 		return info, fmt.Errorf("获取可执行文件路径失败：%v", err)
 	}
+	// 必须在替换/删除旧二进制之前记录新二进制所在路径：
+	// Linux 下旧进程的 /proc/self/exe 在文件被改名/删除后会变成 "<原路径> (deleted)"，
+	// 重启时不能再用 os.Executable() 解析路径。
+	s.mu.Lock()
+	s.restartExe = exePath
+	s.mu.Unlock()
 	webDir := s.webDirPath()
 
 	updatesDir := filepath.Join(s.cfg.DataDir, "updates")
@@ -358,11 +365,19 @@ func (s *Service) Update(ctx context.Context) (ReleaseInfo, error) {
 // Restart 延迟后用当前路径的新二进制原地替换进程（先让更新接口响应返回）。
 func (s *Service) Restart(delay time.Duration) {
 	time.Sleep(delay)
-	exePath, err := s.exePath()
-	if err != nil {
-		log.Printf("updater: restart failed: %v", err)
-		return
+	s.mu.Lock()
+	exePath := s.restartExe
+	s.mu.Unlock()
+	if exePath == "" {
+		// 非更新触发（无记录路径）时按当前可执行文件路径重启
+		var err error
+		exePath, err = s.exePath()
+		if err != nil {
+			log.Printf("updater: restart failed: %v", err)
+			return
+		}
 	}
+	log.Printf("updater: restarting with %s", exePath)
 	if err := syscall.Exec(exePath, os.Args, os.Environ()); err != nil {
 		log.Printf("updater: exec new binary failed: %v", err)
 	}

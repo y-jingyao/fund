@@ -24,6 +24,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(401, "unauthorized");
   }
   const text = await resp.text();
+  const contentType = resp.headers.get("content-type") || "";
   let data: unknown = null;
   if (text) {
     try {
@@ -31,6 +32,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     } catch {
       data = text;
     }
+  }
+  // 防止把 HTML（如 SPA 回退页）当作 API 数据返回给页面导致渲染崩溃
+  if (resp.ok && path.startsWith("/api/") && text && !contentType.includes("application/json")) {
+    throw new ApiError(resp.status, "服务端返回了非预期响应（可能前后端版本不一致，请刷新页面或重启服务）");
   }
   if (!resp.ok) {
     const msg =

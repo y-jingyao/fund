@@ -143,11 +143,11 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-center text-xl font-bold">设置</h1>
-      <div className="mx-auto max-w-md space-y-4">
-        {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">{error}</div>}
-        {message && <div className="rounded-md bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-400">{message}</div>}
+    <div className="space-y-6">
+      <h1 className="text-xl font-bold">设置</h1>
+      {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">{error}</div>}
+      {message && <div className="rounded-md bg-green-50 p-3 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-400">{message}</div>}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
 
         <Card>
           <h3 className="mb-4 text-sm font-medium">修改账号名（当前：{username}）</h3>

@@ -153,6 +153,21 @@ export interface SyncLogItem {
   created_at: string;
 }
 
+export interface SyncLogPage {
+  items: SyncLogItem[];
+  total: number;
+}
+
+export const SYNC_TASK_LABELS: Record<string, string> = {
+  nav: "正式净值同步",
+  dividend: "分红数据同步",
+  profile: "基金资料更新",
+  calendar: "交易日历同步",
+  missing: "净值缺失检查",
+  backup: "数据库备份",
+  all: "全部同步",
+};
+
 // 定时任务（time 为每日 HH:mm 北京时间；非每日型任务 time 为原始 cron 表达式）
 export interface CronTask {
   name: string;

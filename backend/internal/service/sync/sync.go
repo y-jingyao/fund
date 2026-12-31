@@ -579,6 +579,49 @@ func (s *Service) Logs(ctx context.Context, limit int) ([]SyncLogItem, error) {
 	return out, nil
 }
 
+// SyncLogQuery 同步日志查询条件。
+type SyncLogQuery struct {
+	Task   string // 空表示全部任务
+	Failed *bool  // nil 表示全部状态
+	Limit  int
+	Offset int
+}
+
+// QueryLogs 按条件分页查询同步日志（按时间倒序），返回当页条目与总数。
+func (s *Service) QueryLogs(ctx context.Context, q SyncLogQuery) ([]SyncLogItem, int64, error) {
+	if q.Limit <= 0 || q.Limit > 200 {
+		q.Limit = 50
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	build := func() *gorm.DB {
+		t := s.db.WithContext(ctx).Model(&model.SyncLog{})
+		if q.Task != "" {
+			t = t.Where("task = ?", q.Task)
+		}
+		if q.Failed != nil {
+			t = t.Where("failed = ?", *q.Failed)
+		}
+		return t
+	}
+	var total int64
+	if err := build().Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []model.SyncLog
+	if err := build().Order("id DESC").Offset(q.Offset).Limit(q.Limit).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	out := make([]SyncLogItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SyncLogItem{
+			ID: r.ID, Task: r.Task, Message: r.Message, Failed: r.Failed, CreatedAt: r.CreatedAt,
+		})
+	}
+	return out, total, nil
+}
+
 // SyncFundNavByUser 手动同步单只基金净值并记录日志。
 func (s *Service) SyncFundNavByUser(ctx context.Context, fundID uint) error {
 	var fund model.Fund

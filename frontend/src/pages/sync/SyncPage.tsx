@@ -1,28 +1,40 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import { CronTask, SyncLogItem } from "../../types";
+import { CronTask, SYNC_TASK_LABELS, SyncStatus } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Card, Badge } from "../../components/ui/Card";
+import { fmtDateTime } from "../../utils/format";
 
-const taskLabels: Record<string, string> = {
-  nav: "正式净值同步",
-  dividend: "分红数据同步",
-  profile: "基金资料更新",
-  calendar: "交易日历同步",
-  missing: "净值缺失检查",
-  backup: "数据库备份",
-  all: "全部同步",
+const taskDescriptions: Record<string, string> = {
+  nav: "同步所有持仓及待确认交易基金的正式净值（货币基金同步万份收益）",
+  dividend: "同步各基金的分红记录（每份分红、登记日、发放日）",
+  profile: "更新基金基本资料：基金公司、经理、类型、成立日期等",
+  calendar: "同步 A 股交易日历（用于 T 日判断与确认日推算）",
+  missing: "检查持仓基金净值是否缺失、待确认交易的 T 日净值是否缺失",
+  backup: "备份 SQLite 数据库，保留最近 7 份",
+  all: "依次执行：交易日历、资料更新、净值同步、分红同步、缺失检查",
+};
+
+const statusKeyLabels: Record<string, string> = {
+  "sync:global:last": "正式净值同步",
+  "sync:global:error": "正式净值同步（全局错误）",
+  "sync:dividend:last": "分红数据同步",
+  "sync:profile:last": "基金资料更新",
+  "sync:calendar:last": "交易日历同步",
+  "sync:missing:last": "净值缺失检查",
+  "sync:backup:last": "数据库备份",
 };
 
 export default function SyncPage() {
-  const [logs, setLogs] = useState<SyncLogItem[]>([]);
+  const [status, setStatus] = useState<SyncStatus[]>([]);
   const [cronTasks, setCronTasks] = useState<CronTask[]>([]);
   const [running, setRunning] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   const load = () => {
-    api.get<SyncLogItem[]>("/api/sync/logs?limit=200").then(setLogs).catch((e) => setError(e.message));
+    api.get<SyncStatus[]>("/api/sync/status").then(setStatus).catch((e) => setError(e.message));
     api.get<CronTask[]>("/api/settings/cron").then(setCronTasks).catch(() => {});
   };
 
@@ -36,7 +48,7 @@ export default function SyncPage() {
     setMessage("");
     try {
       await api.post("/api/sync/run", { task });
-      setMessage(`${taskLabels[task]}完成`);
+      setMessage(`${SYNC_TASK_LABELS[task]}完成，详情见日志页`);
       load();
     } catch (e) {
       setError((e as Error).message);
@@ -45,13 +57,11 @@ export default function SyncPage() {
     }
   };
 
-  // 日志时间简写：MM-DD HH:mm
-  const fmtShort = (v: string) => {
-    const d = new Date(v);
-    if (Number.isNaN(d.getTime())) return v;
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
+  const isFailed = (v: string) => v.startsWith("失败") || v.startsWith("部分失败");
+  // 各任务最近一次运行状态（不含单只基金逐次记录，完整历史见日志页）
+  const latestStatus = status
+    .filter((s) => !s.key.startsWith("sync:nav:"))
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 
   return (
     <div className="space-y-4">
@@ -61,50 +71,78 @@ export default function SyncPage() {
 
       <Card>
         <h3 className="mb-3 text-sm font-medium">手动同步</h3>
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(taskLabels).map(([task, label]) => (
-            <Button key={task} variant="outline" disabled={running !== ""} onClick={() => run(task)}>
-              {running === task ? "执行中..." : label}
-            </Button>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {(Object.keys(SYNC_TASK_LABELS) as string[]).map((task) => (
+            <div
+              key={task}
+              className="flex flex-col justify-between rounded-md border border-slate-200 p-3 dark:border-slate-700"
+            >
+              <div>
+                <div className="text-sm font-medium">{SYNC_TASK_LABELS[task]}</div>
+                <div className="mt-1 text-xs leading-relaxed text-slate-500">{taskDescriptions[task]}</div>
+              </div>
+              <Button
+                variant={task === "all" ? "default" : "outline"}
+                size="sm"
+                disabled={running !== ""}
+                onClick={() => run(task)}
+                className="mt-3 self-start"
+              >
+                {running === task ? "执行中..." : `执行${SYNC_TASK_LABELS[task]}`}
+              </Button>
+            </div>
           ))}
-        </div>
-        <div className="mt-2 text-xs text-slate-500">
-          定时任务（北京时间）：
-          {cronTasks.length > 0
-            ? cronTasks.map((t) => `${t.label} ${t.time}`).join("；")
-            : "加载中…"}
-          。可在"设置"页修改。
         </div>
       </Card>
 
-      <Card>
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-medium">同步日志</h3>
-          <span className="text-xs text-slate-400">按时间倒序 · 最近 {logs.length} 条，可上下滑动查看历史</span>
-        </div>
-        {/* 固定高度区域，内容超出可滚动 */}
-        <div className="h-[36rem] space-y-1 overflow-y-auto pr-1">
-          {logs.map((s) => (
-            <div key={s.id} className="border-b border-slate-100 py-2 last:border-0 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <span className="w-20 shrink-0 font-mono text-xs text-slate-400">
-                  {fmtShort(s.created_at)}
-                </span>
-                <span className="text-sm font-medium">{taskLabels[s.task] || s.task}</span>
-                <Badge color={s.failed ? "red" : "green"}>{s.failed ? "失败" : "正常"}</Badge>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-medium">定时任务（北京时间）</h3>
+            <Link to="/settings" className="text-xs text-blue-600 hover:underline dark:text-blue-400">
+              在设置中修改
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {cronTasks.map((t) => (
+              <div key={t.name} className="flex items-center justify-between border-b border-slate-100 py-1.5 text-sm last:border-0 dark:border-slate-800">
+                <span>{t.label}</span>
+                <span className="font-mono text-xs text-slate-500">{t.time}</span>
               </div>
-              <div
-                className={`mt-0.5 break-all pl-[5.75rem] text-xs leading-relaxed ${
-                  s.failed ? "text-red-600 dark:text-red-400" : "text-slate-500"
-                }`}
-              >
-                {s.message}
+            ))}
+            {cronTasks.length === 0 && <div className="text-xs text-slate-400">加载中…</div>}
+          </div>
+        </Card>
+
+        <Card>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-medium">最近同步结果</h3>
+            <Link to="/logs" className="text-xs text-blue-600 hover:underline dark:text-blue-400">
+              查看完整日志 →
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {latestStatus.map((s) => (
+              <div key={s.key} className="border-b border-slate-100 pb-2 last:border-0 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm">{statusKeyLabels[s.key] || s.key}</span>
+                  <Badge color={isFailed(s.value) ? "red" : "green"}>{isFailed(s.value) ? "失败" : "正常"}</Badge>
+                  <span className="ml-auto text-xs text-slate-400">{fmtDateTime(s.updated_at)}</span>
+                </div>
+                <div
+                  className={`mt-0.5 line-clamp-2 break-all text-xs ${
+                    isFailed(s.value) ? "text-red-600 dark:text-red-400" : "text-slate-500"
+                  }`}
+                  title={s.value}
+                >
+                  {s.value}
+                </div>
               </div>
-            </div>
-          ))}
-          {logs.length === 0 && <div className="text-slate-400">暂无同步记录</div>}
-        </div>
-      </Card>
+            ))}
+            {latestStatus.length === 0 && <div className="text-xs text-slate-400">暂无同步记录</div>}
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

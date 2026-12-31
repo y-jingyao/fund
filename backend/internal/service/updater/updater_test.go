@@ -148,6 +148,10 @@ func TestUpdateReplacesFiles(t *testing.T) {
 	if _, err := s.Update(context.Background()); err != nil {
 		t.Fatalf("update: %v", err)
 	}
+	// 重启路径必须在替换前记录（旧进程 /proc/self/exe 在文件被替换/删除后会失效）
+	if s.restartExe != exePath {
+		t.Fatalf("restartExe = %q, want %q", s.restartExe, exePath)
+	}
 	bin, _ := os.ReadFile(exePath)
 	if string(bin) != "NEW-BINARY" {
 		t.Fatalf("binary not replaced: %q", bin)
