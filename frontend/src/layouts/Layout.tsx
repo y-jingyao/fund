@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { VersionInfo } from "../types";
 
 const navItems = [
   { to: "/", label: "总览" },
@@ -21,11 +22,21 @@ export function Layout() {
   const navigate = useNavigate();
   const [dark, setDark] = useState(getInitialDark);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [latestVersion, setLatestVersion] = useState("");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("theme", dark ? "dark" : "light");
   }, [dark]);
+
+  useEffect(() => {
+    api
+      .get<VersionInfo>("/api/system/version")
+      .then((v) => {
+        if (v.has_update && v.latest) setLatestVersion(v.latest);
+      })
+      .catch(() => {});
+  }, []);
 
   const logout = async () => {
     await api.post("/api/auth/logout");
@@ -83,6 +94,15 @@ export function Layout() {
               {item.label}
             </NavLink>
           ))}
+          {latestVersion && (
+            <NavLink
+              to="/settings"
+              className="rounded-md px-3 py-2 text-sm text-green-600 hover:bg-slate-100 dark:text-green-400 dark:hover:bg-slate-800"
+              onClick={() => setMenuOpen(false)}
+            >
+              发现新版本 {latestVersion}
+            </NavLink>
+          )}
           <button onClick={logout} className="px-3 py-2 text-left text-xs text-slate-400">
             退出登录
           </button>
@@ -102,6 +122,16 @@ export function Layout() {
             </NavLink>
           ))}
         </nav>
+        {latestVersion && (
+          <div className="mt-6 px-4">
+            <NavLink
+              to="/settings"
+              className="inline-block rounded-md bg-green-50 px-2 py-1 text-xs text-green-700 hover:bg-green-100 dark:bg-green-900/40 dark:text-green-300"
+            >
+              发现新版本 {latestVersion}
+            </NavLink>
+          </div>
+        )}
         <div className="mt-8 px-4">
           <button
             onClick={logout}

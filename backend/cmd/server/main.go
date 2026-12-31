@@ -22,6 +22,7 @@ import (
 	syncsvc "fundapp/internal/service/sync"
 	"fundapp/internal/service/tradecal"
 	"fundapp/internal/service/transaction"
+	"fundapp/internal/service/updater"
 
 	"github.com/gin-gonic/gin"
 )
@@ -147,6 +148,10 @@ func main() {
 		settingsH := handler.NewSettingsHandler(sched)
 		protected.GET("/settings/cron", settingsH.GetCron)
 		protected.PUT("/settings/cron", settingsH.UpdateCron)
+
+		sysH := handler.NewSystemHandler(updater.New(cfg))
+		protected.GET("/system/version", sysH.Version)
+		protected.POST("/system/update", sysH.Update)
 	}
 
 	// 前端静态文件托管（SPA 路由回退到 index.html）

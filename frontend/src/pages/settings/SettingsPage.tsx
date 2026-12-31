@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
-import { CronTask } from "../../types";
+import { CronTask, VersionInfo } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Input, Label } from "../../components/ui/Input";
 import { Card } from "../../components/ui/Card";
@@ -14,6 +14,10 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [cronTasks, setCronTasks] = useState<CronTask[]>([]);
   const [cronTimes, setCronTimes] = useState<Record<string, string>>({});
+  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateNote, setUpdateNote] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const navigate = useNavigate();
@@ -32,7 +36,55 @@ export default function SettingsPage() {
       }
       setCronTimes(times);
     });
+    api
+      .get<VersionInfo>("/api/system/version")
+      .then(setVersionInfo)
+      .catch(() => {});
   }, []);
+
+  const checkVersion = async () => {
+    setChecking(true);
+    setError("");
+    setUpdateNote("");
+    try {
+      setVersionInfo(await api.get<VersionInfo>("/api/system/version"));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const doUpdate = async () => {
+    setUpdating(true);
+    setError("");
+    setUpdateNote("正在下载更新包并替换文件…");
+    try {
+      await api.post("/api/system/update");
+    } catch (err) {
+      setUpdating(false);
+      setUpdateNote("");
+      setError((err as Error).message);
+      return;
+    }
+    // 等待服务重启后自动刷新页面
+    setUpdateNote("更新成功，服务正在重启…");
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      try {
+        const v = await api.get<VersionInfo>("/api/system/version");
+        if (v.current && v.current !== versionInfo?.current) {
+          setUpdateNote(`已更新到 ${v.current}，正在刷新页面…`);
+          setTimeout(() => window.location.reload(), 800);
+          return;
+        }
+      } catch {
+        // 服务重启中，继续等待
+      }
+    }
+    setUpdating(false);
+    setUpdateNote("服务恢复超时，请手动刷新页面检查版本");
+  };
 
   const submitUsername = async (e: FormEvent) => {
     e.preventDefault();
@@ -162,6 +214,64 @@ export default function SettingsPage() {
               保存定时任务时间
             </Button>
           </form>
+        </Card>
+
+        <Card>
+          <h3 className="mb-3 text-sm font-medium">版本与更新</h3>
+          <div className="space-y-2 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">当前版本</span>
+              <span className="font-mono">{versionInfo?.current || "—"}</span>
+            </div>
+            {versionInfo && !versionInfo.configured && (
+              <div className="rounded-md bg-slate-50 p-2 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                未配置更新仓库。请在服务器 config.json 中设置{" "}
+                <code className="rounded bg-slate-200 px-1 dark:bg-slate-700">"update_repo": "GitHub用户名/仓库名"</code>
+                （或环境变量 FUN_UPDATE_REPO），重启后即可在线检查与更新。
+              </div>
+            )}
+            {versionInfo?.configured && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">仓库</span>
+                  <span className="font-mono text-xs">{versionInfo.repo}</span>
+                </div>
+                {versionInfo.latest && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">最新版本</span>
+                    <span className="font-mono">{versionInfo.latest}</span>
+                  </div>
+                )}
+                {versionInfo.check_error && (
+                  <div className="rounded-md bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                    {versionInfo.check_error}
+                  </div>
+                )}
+                {versionInfo.latest && !versionInfo.check_error && (
+                  <div className="text-xs text-slate-500">
+                    {versionInfo.has_update ? "发现新版本" : "已是最新版本"}
+                    {versionInfo.published_at && ` · 发布于 ${versionInfo.published_at.slice(0, 10)}`}
+                  </div>
+                )}
+                {versionInfo.has_update && versionInfo.release_notes && (
+                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-slate-50 p-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {versionInfo.release_notes}
+                  </pre>
+                )}
+                {updateNote && <div className="text-xs text-blue-600 dark:text-blue-400">{updateNote}</div>}
+                <div className="flex gap-2 pt-1">
+                  <Button variant="outline" onClick={checkVersion} disabled={checking || updating} className="flex-1">
+                    {checking ? "检查中..." : "检查更新"}
+                  </Button>
+                  {versionInfo.has_update && (
+                    <Button onClick={doUpdate} disabled={updating} className="flex-1">
+                      {updating ? "更新中..." : "立即更新"}
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </Card>
       </div>
     </div>

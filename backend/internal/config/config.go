@@ -27,6 +27,10 @@ type Config struct {
 	// Datasource
 	HTTPTimeoutSeconds int `json:"http_timeout_seconds"`
 
+	// 在线更新（GitHub Releases）
+	UpdateRepo  string `json:"update_repo"`  // GitHub 仓库 "owner/repo"，留空则禁用在线更新
+	UpdateToken string `json:"-"`            // 可选：FUN_UPDATE_TOKEN，私有仓库/提高 API 限额
+
 	// Scheduler（cron 表达式，空字符串表示禁用）
 	NavSyncCron   string `json:"nav_sync_cron"`   // 正式净值同步
 	InfoSyncCron  string `json:"info_sync_cron"`  // 基金资料更新
@@ -74,6 +78,8 @@ func Load(path string) (Config, error) {
 	envStr(&cfg.TimeZone, "FUN_TIMEZONE")
 	envStr(&cfg.AdminUsername, "FUN_ADMIN_USERNAME")
 	envStr(&cfg.AdminPassword, "FUN_ADMIN_PASSWORD")
+	envStr(&cfg.UpdateRepo, "FUN_UPDATE_REPO")
+	envStr(&cfg.UpdateToken, "FUN_UPDATE_TOKEN")
 	envBool(&cfg.SecureCookie, "FUN_SECURE_COOKIE")
 	envInt(&cfg.SessionTTLHours, "FUN_SESSION_TTL_HOURS")
 	if cfg.DataDir == "" {

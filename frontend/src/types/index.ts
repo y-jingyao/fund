@@ -152,6 +152,19 @@ export interface CronTask {
   spec: string;
 }
 
+// 版本与在线更新信息
+export interface VersionInfo {
+  current: string;
+  latest: string;
+  has_update: boolean;
+  configured: boolean;
+  repo: string;
+  release_notes: string;
+  published_at: string;
+  asset_size: number;
+  check_error?: string;
+}
+
 export const CATEGORY_LABELS: Record<string, string> = {
   money: "货币型",
   bond: "债券型",

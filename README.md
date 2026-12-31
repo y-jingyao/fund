@@ -67,9 +67,37 @@ cp -r dist ../backend/web   # 交给后端托管（生产单进程部署）
 | missing_cron | — | 0 6 * * * | 净值缺失检查 |
 | dividend_cron | — | 30 21 * * * | 分红同步（每日 21:30） |
 | backup_cron | — | 0 16 * * * | 数据库备份（保留 7 份于 data/backups） |
+| update_repo | FUN_UPDATE_REPO | （空） | GitHub 仓库 `owner/repo`，用于在线检查与更新 |
+| — | FUN_UPDATE_TOKEN | — | 可选：GitHub Token（私有仓库或提高 API 限额） |
 
 定时任务一律按 `timezone`（默认 Asia/Shanghai，北京时间）触发，与服务器系统时区无关。
 各任务触发时间也可在"设置"页直接修改（每日 HH:mm），保存后立即生效并优先于此处配置。
+
+## 在线更新（GitHub Releases）
+
+网页端"设置 → 版本与更新"可检查新版本并一键更新（下载 `fund-app.tar.gz` → 校验解压 → 替换二进制与 `web/` → 原地重启进程）。侧边栏在发现新版本时显示提示。
+
+### 首次接入
+
+1. 在 GitHub 创建仓库（如 `yourname/fund`），推送代码：
+   ```bash
+   git remote add origin git@github.com:yourname/fund.git
+   git push -u origin main
+   ```
+2. 服务器 `config.json` 增加 `"update_repo": "yourname/fund"`（或环境变量 `FUN_UPDATE_REPO=yourname/fund`），重启服务。
+
+### 发布新版本
+
+```bash
+./scripts/package.sh v1.0.1        # 构建并生成 fund-app.tar.gz（版本号注入二进制）
+gh release create v1.0.1 fund-app.tar.gz --title "v1.0.1" --notes "更新说明"
+# 或网页创建 Release：Tag 填 v1.0.1，上传 fund-app.tar.gz
+```
+
+- 版本号以 Release 的 tag 为准（`v1.0.1` 形式），更新资产名固定为 `fund-app.tar.gz`。
+- 服务器二进制由脚本注入版本号；手工 `go build` 未注入时为 `dev`（会始终提示有新版）。
+- 更新由已登录的管理员在网页端触发，需服务器可访问 `api.github.com` 与 `github.com` 下载。
+- 更新会替换 `fund-server`（可执行文件所在目录）与 `web_dist`（默认当前目录下 `web/`）并重启进程；数据目录 `data/` 不受影响。建议在 systemd `Restart=always` 下运行。
 
 ## 数据源说明（已实测，主备冗余）
 
